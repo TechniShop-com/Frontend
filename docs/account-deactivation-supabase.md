@@ -2,7 +2,7 @@
 
 Przycisk w ustawieniach wywołuje `deactivate-account` bez przekazywania identyfikatora użytkownika. Funkcja sprawdza sesję, zapisuje `profiles.is_deleted = true`, wylogowuje wszystkie sesje i blokuje logowanie przez Supabase Auth. Odpowiada `completed` dopiero po zakończeniu tych operacji. Konto i zamówienia pozostają w bazie. `deleted_at` zapisuje czas dezaktywacji; nie jest to automatyczna polityka retencji ani trwałe usunięcie danych.
 
-Polityki RLS sprawdzają status konta i istnienie sesji po stronie bazy. Przywrócenie aktualizuje `sessions_valid_after`, więc nawet sesja powstała w trakcie przywracania nie odzyskuje dostępu. Zwykły klient nie może zmieniać pól blokady. Funkcja `send-order-email` sprawdza zamówienie przez RLS i wymaga, by należało do zalogowanego użytkownika; adres i treść pochodzą z zamówienia w bazie.
+Polityki RLS sprawdzają status konta i istnienie sesji po stronie bazy. Przywrócenie aktualizuje `sessions_valid_after`, więc nawet sesja powstała w trakcie przywracania nie odzyskuje dostępu. Zwykły klient nie może zmieniać pól blokady. Funkcja `send-order-email` sprawdza zamówienie przez RLS i wymaga, by należało do zalogowanego użytkownika; treść pochodzi z zamówienia w bazie, a wiadomość trafia wyłącznie na zweryfikowany adres e-mail konta w Supabase Auth (nie na adres wpisany w formularzu). Potwierdzenie można wysłać tylko raz i tylko w ciągu godziny od złożenia zamówienia. Dozwolone źródła przeglądarkowe ustawia sekret `ALLOWED_ORIGINS` (lista rozdzielona przecinkami); bez niego funkcja przyjmuje wyłącznie lokalny serwer Vite.
 
 ## Wdrożenie
 

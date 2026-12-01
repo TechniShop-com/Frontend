@@ -54,17 +54,26 @@ export interface Order {
   createdAt: string;
   trackingNumber?: string;
   notes?: string;
+  // Kwoty wyliczone przez serwer (create_order); brak dla zamówień sprzed migracji.
+  subtotal?: number;
+  discountAmount?: number;
+  deliveryCost?: number;
+  deliveryMethod?: 'paczkomat' | 'kurier' | 'szkola';
+  couponCode?: string;
 }
 
 export type CouponDiscountType = 'PERCENTAGE' | 'FIXED' | 'FREE_SHIPPING';
 
 export interface DiscountCoupon {
+  id?: string;
   code: string;
   type: CouponDiscountType;
   value: number; // np. 20 (dla 20%) lub 30 (dla 30 zł)
   description: string;
   minOrderValue?: number;
   active?: boolean;
+  expiresAt?: string | null;
+  usageLimit?: number | null;
   usageCount?: number;
 }
 

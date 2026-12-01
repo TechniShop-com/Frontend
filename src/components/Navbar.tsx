@@ -413,8 +413,10 @@ export const Navbar: React.FC<NavbarProps> = () => {
             <div className="relative" ref={userMenuRef}>
               <button
                 onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-[2px] bg-gradient-to-tr from-purple-600 via-indigo-500 to-purple-400 shadow-md hover:shadow-purple-600/30 hover:scale-105 transition-all flex items-center justify-center focus:outline-none"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full p-[2px] bg-gradient-to-tr from-purple-600 via-indigo-500 to-purple-400 shadow-md hover:shadow-purple-600/30 hover:scale-105 transition-all flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:ring-offset-2"
                 title={`Konto: ${user.name}`}
+                aria-label={`Menu konta: ${user.name}`}
+                aria-expanded={isUserMenuOpen}
               >
                 <div className="w-full h-full rounded-full overflow-hidden bg-purple-100 flex items-center justify-center">
                   <img

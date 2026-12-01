@@ -35,7 +35,8 @@ try {
   const forbiddenRpc = await first.rpc('begin_account_deactivation', { p_user_id: userId, p_session_id: randomUUID() });
   assert.ok(forbiddenRpc.error, 'Client must not call privileged deactivation RPC');
 
-  const inserted = await first.from('orders').insert({ user_id: userId, customerName: 'Local test', email, totalPrice: 12, items: [] }).select().single();
+  // Clients can no longer insert orders directly (see 20261201120000_server_checkout.sql).
+  const inserted = await admin.from('orders').insert({ user_id: userId, customerName: 'Local test', email, totalPrice: 12, items: [] }).select().single();
   assert.ifError(inserted.error);
   const orderId = inserted.data.id;
   assert.ifError((await first.from('cart_items').insert({ user_id: userId })).error);

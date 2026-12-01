@@ -1,15 +1,18 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { User } from '../types';
-import { loginUserApi, registerUserApi, updateUserProfileApi, googleAuthApi } from '../services/api';
+import { loginUserApi, registerUserApi, updateUserProfileApi, googleAuthApi, profileFromRow } from '../services/api';
 import { supabase } from '../lib/supabase';
+
+type AuthResult = { success: boolean; message?: string };
+type RegisterResult = AuthResult & { requiresEmailConfirmation?: boolean };
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
-  login: (email: string, password: string) => Promise<{ success: boolean; message?: string }>;
-  register: (name: string, email: string, password: string) => Promise<{ success: boolean; message?: string }>;
-  loginWithGoogle: (data: { email: string; name: string; avatarUrl?: string }) => Promise<{ success: boolean; message?: string }>;
+  login: (email: string, password: string) => Promise<AuthResult>;
+  register: (name: string, email: string, password: string) => Promise<RegisterResult>;
+  loginWithGoogle: () => Promise<AuthResult>;
   updateProfile: (data: {
     name?: string;
     email?: string;
@@ -17,7 +20,8 @@ interface AuthContextType {
     password?: string;
     currentPassword?: string;
     newPassword?: string;
-  }) => Promise<{ success: boolean; message?: string }>;
+    nonce?: string;
+  }) => Promise<AuthResult>;
   logout: () => void;
   isAuthModalOpen: boolean;
   authMode: 'login' | 'register';
@@ -28,7 +32,13 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const DEFAULT_AVATAR = 'https://api.dicebear.com/7.x/adventurer/svg?seed=TechniHero&backgroundColor=b6e3f4,c0aede,d1d4f9';
+// Wyciąga komunikat z błędu Supabase / Error
+const errorMessage = (err: unknown): string | undefined =>
+  err instanceof Error
+    ? err.message
+    : typeof err === 'object' && err && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : undefined;
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -37,7 +47,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let active = true;
     let requestVersion = 0;
-    const loadProfile = async (authUser: { id: string; email?: string; user_metadata?: Record<string, any> } | null) => {
+    const loadProfile = async (authUser: { id: string; email?: string } | null) => {
       const version = ++requestVersion;
       if (!authUser) {
         setUser(null);
@@ -51,15 +61,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
           return;
         }
-        if (data) {
-          setUser({
-            id: data.id,
-            name: data.name,
-            email: data.email,
-            avatarUrl: data.avatarUrl || undefined,
-            role: data.role === 'admin' ? 'admin' : 'customer',
-          });
+        let row = data;
+        // Synchronizacja adresu email po potwierdzeniu zmiany w Supabase Auth
+        if (authUser.email && data.email !== authUser.email) {
+          const { data: updated, error: syncError } = await supabase
+            .from('profiles')
+            .update({ email: authUser.email })
+            .eq('id', authUser.id)
+            .select()
+            .maybeSingle();
+          if (!active || version !== requestVersion) return;
+          if (!syncError && updated) row = updated;
+          else row = { ...data, email: authUser.email };
         }
+        setUser(profileFromRow(row));
       } catch {
         if (active && version === requestVersion) setUser(null);
       } finally {
@@ -80,15 +95,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
+  // Usunięcie nieużywanych, starych danych profilu z localStorage
   useEffect(() => {
-    if (user) {
-      localStorage.setItem('techni_user', JSON.stringify(user));
-    } else {
+    try {
       localStorage.removeItem('techni_user');
-    }
-  }, [user]);
+      // Dawna lista kodów rabatowych trzymana tylko w przeglądarce (kody są teraz w bazie).
+      localStorage.removeItem('technishop_coupons');
+    } catch {}
+  }, []);
 
-  const login = async (email: string, password: string): Promise<{ success: boolean; message?: string }> => {
+  const login = useCallback(async (email: string, password: string): Promise<AuthResult> => {
     if (!email || !password) {
       return { success: false, message: 'Wypełnij wszystkie pola' };
     }
@@ -96,25 +112,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const result = await loginUserApi(email, password);
       if (result && result.user) {
-        const loggedUser: User = {
-          id: result.user.id,
-          name: result.user.name,
-          email: result.user.email,
-          avatarUrl: result.user.avatarUrl || DEFAULT_AVATAR,
-          role: result.user.role || 'customer',
-        };
-        setUser(loggedUser);
+        setUser(result.user);
         setIsAuthModalOpen(false);
         return { success: true };
       }
       return { success: false, message: 'Nieprawidłowe dane logowania' };
-    } catch (err: any) {
-      const serverMsg = err.message || 'Nieprawidłowy adres email lub hasło.';
-      return { success: false, message: serverMsg };
+    } catch (err: unknown) {
+      return { success: false, message: errorMessage(err) || 'Nieprawidłowy adres email lub hasło.' };
     }
-  };
+  }, []);
 
-  const register = async (name: string, email: string, password: string): Promise<{ success: boolean; message?: string }> => {
+  const register = useCallback(async (name: string, email: string, password: string): Promise<RegisterResult> => {
     if (!name || !email || !password) {
       return { success: false, message: 'Wypełnij wszystkie wymagane pola' };
     }
@@ -125,39 +133,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const result = await registerUserApi(name, email, password);
       if ('requiresEmailConfirmation' in result && result.requiresEmailConfirmation) {
-        return { success: true, message: result.message };
+        return { success: true, message: result.message, requiresEmailConfirmation: true };
       }
       if (result && result.user) {
-        const loggedUser: User = {
-          id: result.user.id,
-          name: result.user.name,
-          email: result.user.email,
-          avatarUrl: result.user.avatarUrl || DEFAULT_AVATAR,
-          role: 'customer',
-        };
-        setUser(loggedUser);
+        setUser(result.user);
         setIsAuthModalOpen(false);
         return { success: true };
       }
       return { success: false, message: 'Nie udało się zarejestrować konta' };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Błąd rejestracji w API:', err);
-      const serverMsg = err.response?.data?.error || err.response?.data?.message;
       return {
         success: false,
-        message: serverMsg || err.message || 'Nie udało się utworzyć konta.',
+        message: errorMessage(err) || 'Nie udało się utworzyć konta.',
       };
     }
-  };
+  }, []);
 
-  const updateProfile = async (data: {
+  const updateProfile = useCallback(async (data: {
     name?: string;
     email?: string;
     avatarUrl?: string;
     password?: string;
     currentPassword?: string;
     newPassword?: string;
-  }): Promise<{ success: boolean; message?: string }> => {
+    nonce?: string;
+  }): Promise<AuthResult> => {
     if (!user) {
       return { success: false, message: 'Nie jesteś zalogowany' };
     }
@@ -165,80 +166,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const result = await updateUserProfileApi(user.id, data);
       if (result && result.user) {
-        const updatedUser: User = {
-          id: result.user.id,
-          name: result.user.name,
-          email: result.user.email,
-          avatarUrl: result.user.avatarUrl || DEFAULT_AVATAR,
-          role: user.role,
-        };
-        setUser(updatedUser);
+        setUser(result.user);
         return { success: true, message: result.message || 'Profil został pomyślnie zaktualizowany' };
       }
       return { success: false, message: 'Nie udało się zaktualizować profilu' };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Błąd aktualizacji profilu w API:', err);
-      const serverMsg = err.response?.data?.error || err.response?.data?.message;
       return {
         success: false,
-        message: serverMsg || 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz',
+        message: errorMessage(err) || 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz',
       };
     }
-  };
+  }, [user]);
 
-  const loginWithGoogle = async (_data: {
-    email: string;
-    name: string;
-    avatarUrl?: string;
-  }): Promise<{ success: boolean; message?: string }> => {
+  const loginWithGoogle = useCallback(async (): Promise<AuthResult> => {
     try {
       await googleAuthApi();
       return { success: true, message: 'Przekierowanie do Google' };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Błąd logowania przez Google w API:', err);
-      const serverMsg = err.response?.data?.error || err.response?.data?.message;
       return {
         success: false,
-        message: serverMsg || 'Błąd połączenia z serwerem podczas logowania przez Google.',
+        message: errorMessage(err) || 'Błąd połączenia z serwerem podczas logowania przez Google.',
       };
     }
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     void supabase.auth.signOut();
     setUser(null);
-  };
+  }, []);
 
-  const openAuthModal = (mode: 'login' | 'register' = 'login') => {
+  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
     setAuthMode(mode);
     setIsAuthModalOpen(true);
-  };
+  }, []);
 
-  const closeAuthModal = () => {
+  const closeAuthModal = useCallback(() => {
     setIsAuthModalOpen(false);
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: !!user,
-        isAuthLoading,
-        login,
-        register,
-        loginWithGoogle,
-        updateProfile,
-        logout,
-        isAuthModalOpen,
-        authMode,
-        openAuthModal,
-        closeAuthModal,
-        setAuthMode,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextType>(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      isAuthLoading,
+      login,
+      register,
+      loginWithGoogle,
+      updateProfile,
+      logout,
+      isAuthModalOpen,
+      authMode,
+      openAuthModal,
+      closeAuthModal,
+      setAuthMode,
+    }),
+    [user, isAuthLoading, login, register, loginWithGoogle, updateProfile, logout, isAuthModalOpen, authMode, openAuthModal, closeAuthModal]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {

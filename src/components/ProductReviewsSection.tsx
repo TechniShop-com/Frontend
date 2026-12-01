@@ -172,6 +172,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
           </div>
           <button
             onClick={() => setSuccessMessage(null)}
+            aria-label="Zamknij komunikat"
             className="text-emerald-600 hover:text-emerald-800"
           >
             <X className="w-4 h-4" />
@@ -292,6 +293,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             <button
               type="button"
               onClick={() => setIsFormOpen(false)}
+              aria-label="Zamknij formularz opinii"
               className="text-slate-400 hover:text-slate-600 p-1"
             >
               <X className="w-4 h-4" />
@@ -311,15 +313,18 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
               Twoja ogólna ocena:
             </label>
             <div className="flex items-center space-x-3">
-              <div className="flex items-center space-x-1">
+              <div className="flex items-center space-x-1" role="radiogroup" aria-label="Twoja ocena">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     type="button"
+                    role="radio"
+                    aria-checked={rating === star}
+                    aria-label={`${star} z 5 gwiazdek`}
                     onClick={() => setRating(star)}
                     onMouseEnter={() => setHoverRating(star)}
                     onMouseLeave={() => setHoverRating(null)}
-                    className="p-1 rounded-lg hover:scale-125 transition-transform cursor-pointer focus:outline-none"
+                    className="p-1 rounded-lg hover:scale-125 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
                   >
                     <Star
                       className={`w-6 h-6 transition-colors ${

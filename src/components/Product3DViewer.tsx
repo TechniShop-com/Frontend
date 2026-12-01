@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, useGLTF, Html, Float } from '@react-three/drei';
 import * as THREE from 'three';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   RotateCw,
   Layers,
@@ -264,8 +265,20 @@ export const Product3DViewer: React.FC<Product3DViewerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [activeView, setActiveView] = useState<'front' | 'back' | 'free'>('free');
 
-  const controlsRef = useRef<any>(null);
+  const [isVisible, setIsVisible] = useState(true);
+
+  const controlsRef = useRef<OrbitControlsImpl>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setIsVisible(entry.isIntersecting);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     setColor(selectedColor);
@@ -378,7 +391,8 @@ export const Product3DViewer: React.FC<Product3DViewerProps> = ({
         <ViewerErrorBoundary fallbackImageUrl={fallbackImageUrl} productTitle={productTitle}>
           <Canvas
             shadows
-            dpr={[1, 1.75]}
+            frameloop={isVisible ? 'always' : 'never'}
+            dpr={[1, 1.5]}
             camera={{ position: [0, 0.1, 2.75], fov: 44 }}
             gl={{ antialias: true, powerPreference: 'high-performance' }}
           >

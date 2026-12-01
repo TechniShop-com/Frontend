@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Clock,
 } from 'lucide-react';
+import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 
 export const CartPage: React.FC = () => {
   const {
@@ -29,15 +30,15 @@ export const CartPage: React.FC = () => {
   } = useCart();
   const navigate = useNavigate();
 
-  const freeShippingThreshold = 200;
+  const freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   const isFreeShipping = subtotalPrice >= freeShippingThreshold || isFreeShippingPromo;
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotalPrice);
   const progressPercent = isFreeShippingPromo
     ? 100
     : Math.min(100, Math.round((subtotalPrice / freeShippingThreshold) * 100));
-  const deliveryCost = isFreeShipping || subtotalPrice === 0 ? 0 : 14.99;
+  const deliveryCost = isFreeShipping || subtotalPrice === 0 ? 0 : DELIVERY_PRICES.paczkomat;
   const totalWithShipping = totalPrice + deliveryCost;
-  const originalTotalWithShipping = subtotalPrice + (subtotalPrice >= freeShippingThreshold ? 0 : 14.99);
+  const originalTotalWithShipping = subtotalPrice + (subtotalPrice >= freeShippingThreshold ? 0 : DELIVERY_PRICES.paczkomat);
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6 pt-8">
@@ -118,6 +119,8 @@ export const CartPage: React.FC = () => {
                     <img
                       src={item.product.imageUrl}
                       alt={item.product.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-16 h-20 sm:w-20 sm:h-24 object-cover rounded-2xl border border-[#E7E2D8] bg-[#FAF8F5] shrink-0"
                     />
                     <div>
@@ -150,6 +153,7 @@ export const CartPage: React.FC = () => {
                     <div className="flex items-center border border-[#DDD8CD] rounded-xl bg-[#FAF8F5] p-0.5">
                       <button
                         onClick={() => updateQuantity(index, -1)}
+                        aria-label={`Zmniejsz ilość: ${item.product.title}`}
                         className="w-7 h-7 rounded-lg bg-white border border-[#DDD8CD] text-purple-700 font-bold flex items-center justify-center hover:bg-purple-50 transition-colors"
                       >
                         <Minus className="w-3 h-3" />
@@ -159,6 +163,7 @@ export const CartPage: React.FC = () => {
                       </span>
                       <button
                         onClick={() => updateQuantity(index, 1)}
+                        aria-label={`Zwiększ ilość: ${item.product.title}`}
                         className="w-7 h-7 rounded-lg bg-white border border-[#DDD8CD] text-purple-700 font-bold flex items-center justify-center hover:bg-purple-50 transition-colors"
                       >
                         <Plus className="w-3 h-3" />
@@ -169,6 +174,7 @@ export const CartPage: React.FC = () => {
                       onClick={() => removeFromCart(index)}
                       className="text-slate-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
                       title="Usuń pozycję z koszyka"
+                      aria-label={`Usuń pozycję z koszyka: ${item.product.title}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -209,7 +215,7 @@ export const CartPage: React.FC = () => {
                     {isFreeShipping ? (
                       <span className="text-emerald-700 font-extrabold">0.00 zł (Darmowa)</span>
                     ) : (
-                      '14.99 zł'
+                      `${DELIVERY_PRICES.paczkomat.toFixed(2)} zł`
                     )}
                   </span>
                 </div>

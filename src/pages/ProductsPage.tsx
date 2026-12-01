@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Product } from '../types';
 import { getProducts, getCategories } from '../services/api';
+import { FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 import { useCart } from '../context/CartContext';
 import { ShoppingBag, Star, Zap, Check, Loader2, Heart, Ruler, UserCheck } from 'lucide-react';
 import {
@@ -23,7 +24,6 @@ const getColorHex = (colorName: string): string => {
 
 export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
   const { addToCart } = useCart();
 
   const categoryParam = searchParams.get('category') || 'all';
@@ -134,7 +134,7 @@ export const ProductsPage: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Toast Notice */}
       {quickNotice && (
-        <div className="fixed bottom-6 right-6 z-50 bg-purple-600 text-white px-6 py-3 rounded-2xl shadow-2xl font-black text-xs flex items-center space-x-2 anim-wiggle">
+        <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 bg-purple-600 text-white px-6 py-3 rounded-2xl shadow-2xl font-black text-xs flex items-center space-x-2 anim-wiggle">
           <Check className="w-5 h-5 text-yellow-300" />
           <span>{quickNotice}</span>
         </div>
@@ -213,7 +213,6 @@ export const ProductsPage: React.FC = () => {
             return (
               <div
                 key={product.id}
-                onClick={() => navigate(`/product/${product.id}`)}
                 className="group bg-white rounded-3xl border border-[#E7E2D8] hover:border-purple-300 p-4 sm:p-5 flex flex-col justify-between shadow-xs hover:shadow-xl hover:shadow-purple-950/8 hover:-translate-y-1 transition-all duration-300 cursor-pointer relative"
               >
                 {/* Product Image Container (Modern 3:4 fashion ratio) */}
@@ -221,6 +220,8 @@ export const ProductsPage: React.FC = () => {
                   <img
                     src={product.images?.[0] || product.imageUrl}
                     alt={product.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                   />
 
@@ -253,6 +254,8 @@ export const ProductsPage: React.FC = () => {
                         : 'bg-white/90 text-slate-400 hover:text-rose-500 hover:scale-110'
                     }`}
                     title={isWishlisted ? 'Usuń z listy życzeń' : 'Dodaj do listy życzeń'}
+                  aria-label={isWishlisted ? `Usuń z listy życzeń: ${product.title}` : `Dodaj do listy życzeń: ${product.title}`}
+                  aria-pressed={isWishlisted}
                   >
                     <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-current text-rose-500' : ''}`} />
                   </button>
@@ -264,7 +267,7 @@ export const ProductsPage: React.FC = () => {
 
                   {/* Quick Size Picker on Hover (Reserved / Zara / Gymshark style) */}
                   {product.stock != null && product.stock > 0 && product.sizes && product.sizes.length > 0 && (
-                    <div className="absolute inset-x-2 bottom-2 z-20 opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-1.5 group-hover:translate-y-0 flex items-center justify-center gap-1 bg-white/95 backdrop-blur-md p-1.5 rounded-xl border border-slate-200 shadow-md">
+                    <div className="absolute inset-x-2 bottom-2 z-20 opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 transition-all duration-300 translate-y-1.5 group-hover:translate-y-0 flex items-center justify-center gap-1 bg-white/95 backdrop-blur-md p-1.5 rounded-xl border border-slate-200 shadow-md">
                       <span className="text-[9px] font-black text-slate-500 uppercase tracking-wider mr-0.5">
                         Rozmiar:
                       </span>
@@ -312,7 +315,9 @@ export const ProductsPage: React.FC = () => {
                   </div>
 
                   <h3 className="font-extrabold text-sm text-slate-900 group-hover:text-purple-700 transition-colors line-clamp-1">
-                    {product.title}
+                    <Link to={`/product/${product.id}`} className="after:absolute after:inset-0 after:z-[15] after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 rounded">
+                      {product.title}
+                    </Link>
                   </h3>
                   <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed font-medium">
                     {product.description}
@@ -334,14 +339,14 @@ export const ProductsPage: React.FC = () => {
                       </span>
                     ) : (
                       <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                        Darmowa od 200 zł
+                        Darmowa od {FREE_SHIPPING_THRESHOLD} zł
                       </span>
                     )}
                   </div>
                 </div>
 
                 {/* Primary Action Button */}
-                <div className="pt-3.5">
+                <div className="pt-3.5 relative z-20">
                   <button
                     onClick={(e) => handleQuickAdd(e, product)}
                     disabled={product.stock == null || product.stock <= 0}

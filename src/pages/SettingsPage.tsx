@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
 import { supabase } from '../lib/supabase';
+import { hasPasswordIdentityApi, sendPasswordCodeApi } from '../services/api';
 import {
   User,
   Shield,
@@ -123,11 +124,28 @@ export const SettingsPage: React.FC = () => {
   const [avatarFilter, setAvatarFilter] = useState<'all' | 'boy' | 'girl'>('all');
 
   // Formularz "Bezpieczeństwo"
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
+  // null = jeszcze nie sprawdzono; false = konto bez hasła (np. tylko Google).
+  const [hasPasswordLogin, setHasPasswordLogin] = useState<boolean | null>(null);
+  const [passwordCode, setPasswordCode] = useState('');
+  const [isSendingCode, setIsSendingCode] = useState(false);
+  const [isCodeSent, setIsCodeSent] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'security' || !isAuthenticated) return;
+    let cancelled = false;
+    hasPasswordIdentityApi()
+      .then((result) => { if (!cancelled) setHasPasswordLogin(result); })
+      // W razie błędu zostaje wariant z obecnym hasłem (bezpieczniejszy domyślnie).
+      .catch(() => { if (!cancelled) setHasPasswordLogin(true); });
+    return () => { cancelled = true; };
+  }, [activeTab, isAuthenticated]);
 
   // Formularz "Zaawansowane" (Preferencje)
   const [defaultLocker, setDefaultLocker] = useState(() => localStorage.getItem('techni_pref_locker') || '');
@@ -219,9 +237,9 @@ export const SettingsPage: React.FC = () => {
       });
 
       if (result.success) {
-        showToast('success', 'Zmiany zostały pomyślnie zapisane');
+        showToast('success', result.message || 'Zmiany zostały pomyślnie zapisane');
       } else {
-        showToast('error', 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
+        showToast('error', result.message || 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
       }
     } catch {
       showToast('error', 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
@@ -233,6 +251,16 @@ export const SettingsPage: React.FC = () => {
   // Zapis hasła w zakładce "Bezpieczeństwo"
   const handleSavePassword = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+
+    const usesEmailCode = hasPasswordLogin === false;
+    if (usesEmailCode && !passwordCode.trim()) {
+      showToast('error', 'Wpisz kod weryfikacyjny wysłany na adres e-mail konta.');
+      return;
+    }
+    if (!usesEmailCode && !currentPassword) {
+      showToast('error', 'Podaj obecne hasło, aby ustawić nowe.');
+      return;
+    }
 
     if (!password.trim() || password.length < 6) {
       showToast('error', 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
@@ -247,23 +275,42 @@ export const SettingsPage: React.FC = () => {
     setIsSavingPassword(true);
 
     try {
-      const result = await updateProfile({
-        password: password.trim(),
-      });
+      const result = await updateProfile(
+        usesEmailCode
+          ? { nonce: passwordCode.trim(), newPassword: password.trim() }
+          : { currentPassword, newPassword: password.trim() }
+      );
 
       if (result.success) {
         showToast('success', 'Zmiany zostały pomyślnie zapisane');
+        setCurrentPassword('');
+        setPasswordCode('');
+        setIsCodeSent(false);
         setPassword('');
         setConfirmPassword('');
+        setShowCurrentPassword(false);
         setShowPassword(false);
         setShowConfirmPassword(false);
       } else {
-        showToast('error', 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
+        showToast('error', result.message || 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
       }
     } catch {
       showToast('error', 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz');
     } finally {
       setIsSavingPassword(false);
+    }
+  };
+
+  const handleSendPasswordCode = async () => {
+    setIsSendingCode(true);
+    try {
+      await sendPasswordCodeApi();
+      setIsCodeSent(true);
+      showToast('success', 'Wysłaliśmy kod weryfikacyjny na adres e-mail konta.');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Nie udało się wysłać kodu weryfikacyjnego.');
+    } finally {
+      setIsSendingCode(false);
     }
   };
 
@@ -296,6 +343,9 @@ export const SettingsPage: React.FC = () => {
     <div className="w-full h-screen flex flex-col md:flex-row overflow-hidden bg-white text-slate-900">
       {/* 🚀 TOP ANIMATED TOAST NOTIFICATION */}
       <div
+        role="status"
+        aria-live="polite"
+        aria-hidden={!toast.show}
         className={`fixed top-6 left-1/2 -translate-x-1/2 z-[100] transition-all duration-500 ease-out transform ${
           toast.show
             ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
@@ -328,6 +378,8 @@ export const SettingsPage: React.FC = () => {
           </div>
           <button
             onClick={() => setToast((prev) => ({ ...prev, show: false }))}
+            aria-label="Zamknij komunikat"
+            tabIndex={toast.show ? 0 : -1}
             className="p-1 hover:bg-white/10 rounded-lg transition-colors text-slate-400 hover:text-white"
           >
             <X className="w-4 h-4" />
@@ -442,8 +494,10 @@ export const SettingsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsAvatarModalOpen(!isAvatarModalOpen)}
-                    className="relative group cursor-pointer focus:outline-none rounded-full block"
+                    className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 rounded-full block"
                     title="Kliknij, aby wybrać avatar"
+                    aria-label="Zmień avatar"
+                    aria-expanded={isAvatarModalOpen}
                   >
                     <div className={`w-28 h-28 rounded-full overflow-hidden ring-4 transition-all bg-white shadow-lg ${
                       isAvatarModalOpen ? 'ring-purple-600 scale-105' : 'ring-purple-100 group-hover:ring-purple-500'
@@ -462,9 +516,9 @@ export const SettingsPage: React.FC = () => {
 
                   {/* Wysuwane okienko z 10 avatarami (dużo szersze, swobodne, bez nachodzenia na siebie) */}
                   {isAvatarModalOpen && (
-                    <div className="absolute left-full top-1/2 -translate-y-1/2 ml-5 z-50 w-[350px] bg-white border border-[#E7E2D8] rounded-3xl shadow-2xl p-4 animate-in fade-in slide-in-from-left-4 duration-200">
+                    <div className="absolute top-full left-1/2 -translate-x-1/2 mt-3 w-[min(350px,calc(100vw-2rem))] md:top-1/2 md:left-full md:translate-x-0 md:-translate-y-1/2 md:mt-0 md:ml-5 md:w-[350px] z-50 bg-white border border-[#E7E2D8] rounded-3xl shadow-2xl p-4 animate-in fade-in slide-in-from-left-4 duration-200">
                       {/* Trójkącik wskazujący na avatar */}
-                      <div className="absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 bg-white border-l border-b border-[#E7E2D8] transform rotate-45 z-0" />
+                      <div className="hidden md:block absolute -left-2 top-1/2 -translate-y-1/2 w-4 h-4 bg-white border-l border-b border-[#E7E2D8] transform rotate-45 z-0" />
 
                       {/* Siatka 10 avatarów: 5 u góry, 5 na dole, bez żadnego tekstu */}
                       <div className="grid grid-cols-5 gap-3 relative z-10 place-items-center">
@@ -478,7 +532,9 @@ export const SettingsPage: React.FC = () => {
                                 setAvatarUrl(av.url);
                                 setIsAvatarModalOpen(false);
                               }}
-                              className={`shrink-0 w-12 h-12 rounded-full overflow-hidden transition-all transform hover:scale-115 focus:outline-none bg-white ${
+                              aria-label={`Wybierz avatar: ${av.name}`}
+                              aria-pressed={isSelected}
+                              className={`shrink-0 w-12 h-12 rounded-full overflow-hidden transition-all transform hover:scale-115 focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 bg-white ${
                                 isSelected
                                   ? 'ring-3 ring-purple-600 shadow-md scale-105'
                                   : 'ring-2 ring-slate-100 hover:ring-purple-400 shadow-sm'
@@ -503,10 +559,12 @@ export const SettingsPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                   {/* Pole: Imię */}
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    <label htmlFor="settings-first-name" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                       Imię
                     </label>
                     <input
+                      id="settings-first-name"
+                      autoComplete="given-name"
                       type="text"
                       value={firstName}
                       onChange={(e) => setFirstName(e.target.value)}
@@ -518,10 +576,12 @@ export const SettingsPage: React.FC = () => {
 
                   {/* Pole: Nazwisko */}
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    <label htmlFor="settings-last-name" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                       Nazwisko
                     </label>
                     <input
+                      id="settings-last-name"
+                      autoComplete="family-name"
                       type="text"
                       value={lastName}
                       onChange={(e) => setLastName(e.target.value)}
@@ -533,7 +593,7 @@ export const SettingsPage: React.FC = () => {
 
                 {/* Pole: Email */}
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <label htmlFor="settings-email" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                     Adres email
                   </label>
                   <div className="relative">
@@ -541,6 +601,8 @@ export const SettingsPage: React.FC = () => {
                       <Mail className="w-4 h-4" />
                     </div>
                     <input
+                      id="settings-email"
+                      autoComplete="email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -584,16 +646,81 @@ export const SettingsPage: React.FC = () => {
           {activeTab === 'security' && (
             <div className="space-y-8 animate-in fade-in duration-300">
               <form onSubmit={handleSavePassword} className="space-y-6">
-                {/* Pole: Hasło */}
+                {/* Pole: Obecne hasło albo kod z e-maila (konta bez hasła) */}
+                {hasPasswordLogin === false ? (
+                  <div className="space-y-3 rounded-2xl border border-purple-200 bg-purple-50/60 p-4">
+                    <p className="text-sm text-slate-700">
+                      Logujesz się przez Google, więc to konto nie ma jeszcze hasła. Aby ustawić hasło, wyślij kod
+                      weryfikacyjny na adres e-mail konta i wpisz go poniżej.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSendPasswordCode}
+                      disabled={isSendingCode}
+                      className="inline-flex items-center gap-2 rounded-xl border border-purple-300 bg-white px-4 py-2 text-sm font-bold text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                    >
+                      <Mail className="w-4 h-4" />
+                      <span>{isSendingCode ? 'Wysyłanie...' : isCodeSent ? 'Wyślij kod ponownie' : 'Wyślij kod'}</span>
+                    </button>
+                    <div className="space-y-1.5">
+                      <label htmlFor="settings-password-code" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Kod z e-maila
+                      </label>
+                      <input
+                        id="settings-password-code"
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        value={passwordCode}
+                        onChange={(e) => setPasswordCode(e.target.value)}
+                        placeholder="Wpisz kod..."
+                        required
+                        className="w-full px-4 py-3 rounded-xl border border-[#D5CEC2] bg-white text-slate-900 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-purple-600 focus:border-transparent transition-all placeholder:text-slate-400"
+                      />
+                    </div>
+                  </div>
+                ) : (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Hasło
+                  <label htmlFor="settings-current-password" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Obecne hasło
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                       <Lock className="w-4 h-4" />
                     </div>
                     <input
+                      id="settings-current-password"
+                      autoComplete="current-password"
+                      type={showCurrentPassword ? 'text' : 'password'}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Wpisz obecne hasło..."
+                      required
+                      className="w-full pl-10 pr-12 py-3 rounded-xl border border-[#D5CEC2] bg-white text-slate-900 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-purple-600 focus:border-transparent transition-all placeholder:text-slate-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-purple-600 transition-colors focus:outline-none"
+                      title={showCurrentPassword ? 'Ukryj hasło' : 'Podejrzyj hasło'}
+                    >
+                      {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+                )}
+
+                {/* Pole: Nowe hasło */}
+                <div className="space-y-1.5">
+                  <label htmlFor="settings-password" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Nowe hasło
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <input
+                      id="settings-password"
+                      autoComplete="new-password"
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -617,7 +744,7 @@ export const SettingsPage: React.FC = () => {
 
                 {/* Pole: Powtórz hasło (niżej) */}
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <label htmlFor="settings-password-confirm" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                     Powtórz hasło
                   </label>
                   <div className="relative">
@@ -625,6 +752,8 @@ export const SettingsPage: React.FC = () => {
                       <Lock className="w-4 h-4" />
                     </div>
                     <input
+                      id="settings-password-confirm"
+                      autoComplete="new-password"
                       type={showConfirmPassword ? 'text' : 'password'}
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
@@ -678,10 +807,11 @@ export const SettingsPage: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     {/* Ulubiony Paczkomat */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <label htmlFor="settings-locker" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                         Ulubiony Paczkomat InPost
                       </label>
                       <input
+                        id="settings-locker"
                         type="text"
                         value={defaultLocker}
                         onChange={(e) => setDefaultLocker(e.target.value)}
@@ -692,10 +822,12 @@ export const SettingsPage: React.FC = () => {
 
                     {/* Telefon */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <label htmlFor="settings-phone" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                         Numer telefonu do przesyłek
                       </label>
                       <input
+                        id="settings-phone"
+                        autoComplete="tel"
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
@@ -728,6 +860,9 @@ export const SettingsPage: React.FC = () => {
                       {/* Nowoczesny przełącznik iOS toggle */}
                       <button
                         type="button"
+                        role="switch"
+                        aria-checked={notifyOrders}
+                        aria-label="Statusy paczek i kody odbioru"
                         className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 shrink-0 ${
                           notifyOrders ? 'bg-purple-600' : 'bg-slate-200'
                         }`}
@@ -755,6 +890,9 @@ export const SettingsPage: React.FC = () => {
                       {/* Nowoczesny przełącznik iOS toggle */}
                       <button
                         type="button"
+                        role="switch"
+                        aria-checked={notifyPromos}
+                        aria-label="Dropy odzieży i kody rabatowe"
                         className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 shrink-0 ${
                           notifyPromos ? 'bg-purple-600' : 'bg-slate-200'
                         }`}

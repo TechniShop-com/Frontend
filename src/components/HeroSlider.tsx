@@ -36,11 +36,30 @@ const SLIDE_IMAGES: SlideItem[] = [
   },
 ];
 
+// Zapasowy reset blokady animacji (dłuższy niż przejście 300 ms), gdy transitionend nie nadejdzie
+const ANIMATION_FALLBACK_MS = 450;
+
+const buildSrcSet = (url: string) =>
+  url.includes('w=1920')
+    ? `${url.replace('w=1920', 'w=640')} 640w, ${url.replace('w=1920', 'w=1024')} 1024w, ${url} 1920w`
+    : undefined;
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export const HeroSlider: React.FC = () => {
   // Index 1 corresponds to SLIDE_IMAGES[0] due to prepended clone
   const [currentIndex, setCurrentIndex] = useState(1);
   const [isTransitioning, setIsTransitioning] = useState(true);
   const isAnimatingRef = useRef(false);
+  const fallbackTimerRef = useRef<number | null>(null);
+  const currentIndexRef = useRef(currentIndex);
+  currentIndexRef.current = currentIndex;
+  const [isHovered, setIsHovered] = useState(false);
+  const [hasFocusWithin, setHasFocusWithin] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
 
   // Extend slides with clone of last slide at the start and first slide at the end
   const extendedSlides = useMemo<SlideItem[]>(() => {
@@ -49,47 +68,82 @@ export const HeroSlider: React.FC = () => {
     return [lastClone, ...SLIDE_IMAGES, firstClone];
   }, []);
 
-  const handleNext = useCallback(() => {
-    if (isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
-    setIsTransitioning(true);
-    setCurrentIndex((prev) => Math.min(prev + 1, extendedSlides.length - 1));
-  }, [extendedSlides.length]);
-
-  const handlePrev = useCallback(() => {
-    if (isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
-    setIsTransitioning(true);
-    setCurrentIndex((prev) => Math.max(prev - 1, 0));
+  const clearFallbackTimer = useCallback(() => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
   }, []);
 
-  const handleTransitionEnd = () => {
-    if (currentIndex === extendedSlides.length - 1) {
+  const finishAnimation = useCallback(() => {
+    clearFallbackTimer();
+    const index = currentIndexRef.current;
+    if (index === extendedSlides.length - 1) {
       // Reached the clone of the first slide -> snap to real first slide (index 1)
       setIsTransitioning(false);
       setCurrentIndex(1);
-    } else if (currentIndex === 0) {
+    } else if (index === 0) {
       // Reached the clone of the last slide -> snap to real last slide
       setIsTransitioning(false);
       setCurrentIndex(SLIDE_IMAGES.length);
     }
     isAnimatingRef.current = false;
+  }, [clearFallbackTimer, extendedSlides.length]);
+
+  const startAnimation = useCallback(() => {
+    isAnimatingRef.current = true;
+    setIsTransitioning(true);
+    clearFallbackTimer();
+    fallbackTimerRef.current = window.setTimeout(finishAnimation, ANIMATION_FALLBACK_MS);
+  }, [clearFallbackTimer, finishAnimation]);
+
+  const handleNext = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    startAnimation();
+    setCurrentIndex((prev) => Math.min(prev + 1, extendedSlides.length - 1));
+  }, [extendedSlides.length, startAnimation]);
+
+  const handlePrev = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    startAnimation();
+    setCurrentIndex((prev) => Math.max(prev - 1, 0));
+  }, [startAnimation]);
+
+  const handleTransitionEnd = (e: React.TransitionEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    finishAnimation();
   };
 
   const handleDotClick = (idx: number) => {
     if (isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
-    setIsTransitioning(true);
+    if (idx + 1 === currentIndex) return;
+    startAnimation();
     setCurrentIndex(idx + 1);
   };
 
-  // Auto-scroll every 5 seconds
+  // Clear pending fallback timer on unmount
+  useEffect(() => clearFallbackTimer, [clearFallbackTimer]);
+
+  // Track prefers-reduced-motion changes
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+
+  const isAutoPlayPaused = isHovered || hasFocusWithin || reducedMotion;
+
+  // Auto-scroll every 5 seconds (paused on hover, focus or reduced motion)
+  useEffect(() => {
+    if (isAutoPlayPaused) return;
     const timer = setInterval(() => {
       handleNext();
     }, 5000);
     return () => clearInterval(timer);
-  }, [handleNext]);
+  }, [handleNext, isAutoPlayPaused]);
 
   // Compute which original slide dot is currently active
   const activeDotIndex =
@@ -101,6 +155,12 @@ export const HeroSlider: React.FC = () => {
 
   return (
     <div
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setHasFocusWithin(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHasFocusWithin(false);
+      }}
       className="relative w-full h-[530px] sm:h-[620px] lg:h-[680px] rounded-3xl overflow-hidden shadow-xl shadow-purple-950/15 border border-[#E2DDD3] bg-[#060e1e] group select-none"
     >
       {/* Infinite Seamless Carousel Track */}
@@ -118,7 +178,12 @@ export const HeroSlider: React.FC = () => {
           >
             <img
               src={slide.imageUrl}
+              srcSet={buildSrcSet(slide.imageUrl)}
+              sizes="100vw"
               alt={slide.alt}
+              loading={index === 1 ? 'eager' : 'lazy'}
+              decoding="async"
+              {...(index === 1 ? { fetchpriority: 'high' } : {})}
               className="w-full h-full object-cover object-center"
             />
             {/* Dark & Purple gradient for contrast and readability */}

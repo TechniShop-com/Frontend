@@ -86,7 +86,3 @@ export const getProduct3DConfig = (product?: Product | null): Product3DConfig | 
     hotspots: OFFICIAL_TSHIRT_HOTSPOTS,
   };
 };
-
-export const hasProduct3DModel = (product?: Product | null): boolean => {
-  return getProduct3DConfig(product) !== null;
-};

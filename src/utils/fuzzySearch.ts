@@ -133,6 +133,42 @@ export interface FuzzySearchResult {
   hasFuzzyMatch: boolean;
 }
 
+interface NormalizedProductFields {
+  title: string;
+  desc: string;
+  brand: string;
+  gender: string;
+  colors: string;
+  words: string[];
+}
+
+// Cache znormalizowanych pól — normalizacja wykonywana raz na obiekt produktu
+const normalizedCache = new WeakMap<Product, NormalizedProductFields>();
+
+const getNormalizedFields = (product: Product): NormalizedProductFields => {
+  const cached = normalizedCache.get(product);
+  if (cached) return cached;
+
+  const title = normalizeText(product.title || '');
+  const desc = normalizeText(product.description || '');
+  const brand = normalizeText((product.brand || '').replace('_', ' '));
+  const gender = normalizeText(
+    product.gender === 'WOMEN' ? 'kobiety damskie' : product.gender === 'MEN' ? 'mezczyzni meskie' : 'unisex damskie meskie'
+  );
+  const colors = normalizeText(Array.isArray(product.colors) ? product.colors.join(' ') : '');
+  const words = [
+    ...title.split(' '),
+    ...desc.split(' '),
+    ...brand.split(' '),
+    ...gender.split(' '),
+    ...colors.split(' '),
+  ].filter((w) => w.length > 0);
+
+  const fields = { title, desc, brand, gender, colors, words };
+  normalizedCache.set(product, fields);
+  return fields;
+};
+
 /**
  * Wyszukuje produkty z tolerancją literówek, synonimów i odmian
  */
@@ -162,21 +198,14 @@ export const searchProductsFuzzy = (products: Product[], rawQuery: string): Fuzz
   const scoredProducts: { product: Product; score: number }[] = [];
 
   for (const product of products) {
-    const normTitle = normalizeText(product.title);
-    const normDesc = normalizeText(product.description);
-    const normBrand = normalizeText(product.brand.replace('_', ' '));
-    const normGender = normalizeText(
-      product.gender === 'WOMEN' ? 'kobiety damskie' : product.gender === 'MEN' ? 'mezczyzni meskie' : 'unisex damskie meskie'
-    );
-    const normColors = normalizeText(product.colors.join(' '));
-
-    const productWords = [
-      ...normTitle.split(' '),
-      ...normDesc.split(' '),
-      ...normBrand.split(' '),
-      ...normGender.split(' '),
-      ...normColors.split(' '),
-    ].filter((w) => w.length > 0);
+    const {
+      title: normTitle,
+      desc: normDesc,
+      brand: normBrand,
+      gender: normGender,
+      colors: normColors,
+      words: productWords,
+    } = getNormalizedFields(product);
 
     let productScore = 0;
     let matchedTokensCount = 0;
@@ -219,11 +248,13 @@ export const searchProductsFuzzy = (products: Product[], rawQuery: string): Fuzz
         for (const pWord of productWords) {
           if (pWord.length < 3) continue;
 
-          // Porównanie z całym słowem produktu
-          const dist = damerauLevenshteinDistance(qWord, pWord);
-          if (dist <= maxDist && dist < bestDistanceForWord) {
-            bestDistanceForWord = dist;
-            matchedCanonicalWord = pWord;
+          // Porównanie z całym słowem produktu (pomijamy słowa o zbyt różnej długości)
+          if (Math.abs(pWord.length - qWord.length) <= maxDist) {
+            const dist = damerauLevenshteinDistance(qWord, pWord);
+            if (dist <= maxDist && dist < bestDistanceForWord) {
+              bestDistanceForWord = dist;
+              matchedCanonicalWord = pWord;
+            }
           }
 
           // Sprawdzenie podciągów (np. wpisano "bulzk", a słowo to "bluzka")

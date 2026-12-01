@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Product } from '../types';
 import { getProductById } from '../services/api';
+import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 import { useCart } from '../context/CartContext';
 import { ProductReviewsSection } from '../components/ProductReviewsSection';
 import { getProduct3DConfig } from '../config/model3dConfig';
@@ -98,7 +99,7 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
     <div className="w-full min-w-0 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
       {/* Toast Notice */}
       {addedNotice && (
-        <div className="fixed bottom-6 right-6 z-50 bg-purple-600 text-white px-6 py-3 rounded-2xl shadow-2xl font-black text-xs flex items-center space-x-2 anim-wiggle">
+        <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 bg-purple-600 text-white px-6 py-3 rounded-2xl shadow-2xl font-black text-xs flex items-center space-x-2 anim-wiggle">
           <Check className="w-5 h-5 text-yellow-300" />
           <span>Dodano {quantity}x "{product.title}" ({selectedColor}, {selectedSize}) do koszyka!</span>
         </div>
@@ -453,7 +454,7 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
                 <Truck className="w-4 h-4 text-purple-700" />
                 <span>Opcje dostawy i płatności</span>
               </span>
-              <span className="text-purple-700 font-black">Darmowa od 200 zł</span>
+              <span className="text-purple-700 font-black">Darmowa od {FREE_SHIPPING_THRESHOLD} zł</span>
             </div>
 
             <div className="space-y-2 text-[11px] text-slate-600 font-medium">
@@ -463,10 +464,10 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
                   <span>Paczkomaty InPost (Dostawa w 24h)</span>
                 </span>
                 <span className="font-extrabold text-slate-900">
-                  {product.price * quantity >= 200 ? (
+                  {product.price * quantity >= FREE_SHIPPING_THRESHOLD ? (
                     <span className="text-emerald-600">0.00 zł</span>
                   ) : (
-                    '14.99 zł'
+                    `${DELIVERY_PRICES.paczkomat.toFixed(2)} zł`
                   )}
                 </span>
               </div>

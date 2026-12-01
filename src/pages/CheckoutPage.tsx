@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useCart } from '../context/CartContext';
 import { PromoCodeBox } from '../components/PromoCodeBox';
 import { UnavailableCartNotice } from '../components/UnavailableCartNotice';
@@ -13,10 +13,10 @@ import {
   Clock,
   Tag,
 } from 'lucide-react';
-import { createOrderApi } from '../services/api';
+import { createOrderApi, OrderError, type CheckoutPaymentMethod, type CreateOrderResult } from '../services/api';
+import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD, computeDeliveryCost, type DeliveryMethod } from '../config/shipping';
 
-type DeliveryMethod = 'paczkomat' | 'kurier' | 'szkola';
-type PaymentMethod = 'blik' | 'karta' | 'paypo' | 'odbior';
+type PaymentMethod = CheckoutPaymentMethod;
 
 export const CheckoutPage: React.FC = () => {
   const {
@@ -25,8 +25,9 @@ export const CheckoutPage: React.FC = () => {
     discountAmount,
     totalPrice,
     coupon,
+    isCouponApplicable,
     isFreeShippingPromo,
-    clearCart,
+    removeCoupon,
     refreshCart,
     unavailableCount,
   } = useCart();
@@ -43,12 +44,20 @@ export const CheckoutPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [cartError, setCartError] = useState('');
-  const [orderedTotal, setOrderedTotal] = useState(0);
+  // Kwoty potwierdzone przez serwer (create_order)
+  const [orderResult, setOrderResult] = useState<CreateOrderResult | null>(null);
+  const [orderedCouponType, setOrderedCouponType] = useState<string | null>(null);
+  const orderErrorRef = useRef<HTMLParagraphElement>(null);
 
-  const isFreeShipping = subtotalPrice >= 200 || isFreeShippingPromo;
-  const deliveryCost = deliveryMethod === 'szkola' || isFreeShipping ? 0 : deliveryMethod === 'paczkomat' ? 14.99 : 16.99;
+  const isFreeShipping = subtotalPrice >= FREE_SHIPPING_THRESHOLD || isFreeShippingPromo;
+  const deliveryCost = computeDeliveryCost(subtotalPrice, deliveryMethod, isFreeShippingPromo);
   const finalTotal = totalPrice + deliveryCost;
-  const originalFinalTotal = subtotalPrice + (deliveryMethod === 'szkola' || subtotalPrice >= 200 ? 0 : deliveryMethod === 'paczkomat' ? 14.99 : 16.99);
+  const originalFinalTotal = subtotalPrice + computeDeliveryCost(subtotalPrice, deliveryMethod);
+
+  // Błąd zamówienia pojawia się na górze formularza — przewijamy do niego
+  useEffect(() => {
+    if (orderError) orderErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [orderError]);
 
 
   if (isOrdered) {
@@ -60,7 +69,7 @@ export const CheckoutPage: React.FC = () => {
         <h2 className="text-2xl font-black text-slate-900 tracking-tight">Zamówienie Złożone Pomyślnie!</h2>
         <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
           Dziękujemy, <strong className="text-slate-900">{name}</strong>! Twoje zamówienie na kwotę{' '}
-          <strong className="text-purple-700 font-mono text-base">{orderedTotal.toFixed(2)} zł</strong> zostało
+          <strong className="text-purple-700 font-mono text-base">{(orderResult?.totalPrice ?? 0).toFixed(2)} zł</strong> zostało
           zapisane w systemie TechniShop.
         </p>
 
@@ -79,21 +88,27 @@ export const CheckoutPage: React.FC = () => {
             <span>Płatność:</span>
             <span className="font-bold uppercase text-purple-700">{paymentMethod}</span>
           </div>
-          {coupon && (
+          {orderResult && (
+            <div className="flex justify-between">
+              <span>Dostawa:</span>
+              <span className="font-bold font-mono">{orderResult.deliveryCost.toFixed(2)} zł</span>
+            </div>
+          )}
+          {orderResult?.couponCode && (
             <div className="flex justify-between items-center bg-emerald-50/80 p-2 rounded-xl border border-emerald-200 text-emerald-900 font-bold">
               <span className="flex items-center gap-1.5">
-                <span>Kod rabatowy ({coupon.code}):</span>
+                <span>Kod rabatowy ({orderResult.couponCode}):</span>
               </span>
               <span className="font-mono text-emerald-700">
-                {coupon.type === 'FREE_SHIPPING'
+                {orderedCouponType === 'FREE_SHIPPING'
                   ? 'Darmowa dostawa'
-                  : `-${discountAmount.toFixed(2)} zł`}
+                  : `-${orderResult.discountAmount.toFixed(2)} zł`}
               </span>
             </div>
           )}
         </div>
 
-        {cartError && <div role="alert" className="text-sm text-red-700"><p>{cartError}</p><button type="button" className="font-bold underline mt-2" onClick={() => void clearCart().then(() => setCartError('')).catch(() => setCartError('Nie udało się wyczyścić koszyka. Spróbuj ponownie.'))}>Spróbuj ponownie</button></div>}
+        {cartError && <div role="alert" className="text-sm text-red-700"><p>{cartError}</p><button type="button" className="font-bold underline mt-2" onClick={() => void refreshCart().then(() => setCartError('')).catch(() => setCartError('Nie udało się odświeżyć koszyka. Spróbuj ponownie.'))}>Spróbuj ponownie</button></div>}
         <button
           onClick={() => { window.location.href = '/'; }}
           className="px-8 py-3.5 text-xs font-black text-white bg-purple-600 hover:bg-purple-700 active:bg-purple-800 rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -125,8 +140,8 @@ export const CheckoutPage: React.FC = () => {
     setIsSubmitting(true);
     setOrderError('');
     try {
-      // Re-read the saved cart and current product records before accepting the
-      // displayed total. This is not an atomic stock reservation.
+      // Re-read the saved cart so the customer confirms the prices the server will
+      // charge. Stock, variants, prices and the coupon are enforced by create_order.
       let fresh: Awaited<ReturnType<typeof refreshCart>>;
       try { fresh = await refreshCart(); }
       catch {
@@ -142,42 +157,32 @@ export const CheckoutPage: React.FC = () => {
         setOrderError('Koszyk lub ceny zmieniły się. Sprawdź aktualne podsumowanie przed złożeniem zamówienia.');
         return;
       }
-      const quantities = new Map<string, number>();
-      for (const item of fresh.items) {
-        if (!Number.isInteger(item.quantity) || item.quantity < 1 || !Number.isFinite(Number(item.product.price)) || Number(item.product.price) < 0) {
-          setOrderError('Nie udało się potwierdzić ilości lub ceny produktu. Sprawdź koszyk przed złożeniem zamówienia.');
-          return;
-        }
-        quantities.set(item.product.id, (quantities.get(item.product.id) || 0) + item.quantity);
-      }
-      for (const item of fresh.items) {
-        if (item.product.stock == null) {
-          setOrderError(`Nie można potwierdzić dostępności produktu „${item.product.title}”. Spróbuj później lub skontaktuj się ze sklepem.`);
-          return;
-        }
-        if ((quantities.get(item.product.id) || 0) > item.product.stock) {
-          setOrderError(`Niewystarczający stan produktu „${item.product.title}”. Zmień ilość w koszyku.`);
-          return;
-        }
-        if ((Array.isArray(item.product.colors) && item.product.colors.length > 0 && !item.product.colors.includes(item.selectedColor)) || (Array.isArray(item.product.sizes) && item.product.sizes.length > 0 && !item.product.sizes.includes(item.selectedSize))) {
-          setOrderError(`Wybrany wariant produktu „${item.product.title}” jest niedostępny. Usuń go z koszyka i wybierz aktualny wariant.`);
-          return;
-        }
-      }
-      await createOrderApi({
+      // Stany magazynowe, warianty, ceny i kupon weryfikuje serwer (create_order) atomowo.
+      const appliedCoupon = coupon && isCouponApplicable ? coupon : null;
+      const result = await createOrderApi({
         name,
         email,
-        address: deliveryMethod === 'paczkomat' ? `Paczkomat: ${paczkomatCode}` : address,
-        paymentMethod: `${paymentMethod.toUpperCase()}${deliveryMethod === 'paczkomat' ? ' (InPost)' : ''}${coupon ? ` [Rabat: ${coupon.code}]` : ''}`,
-        totalPrice: finalTotal,
+        phone,
+        address:
+          deliveryMethod === 'paczkomat'
+            ? `Paczkomat: ${paczkomatCode}`
+            : deliveryMethod === 'kurier'
+            ? address
+            : 'Odbiór osobisty w szkole Techni',
+        paymentMethod,
+        deliveryMethod,
+        couponCode: appliedCoupon?.code ?? null,
         items: fresh.items,
       });
-      setOrderedTotal(finalTotal);
+      setOrderedCouponType(result.couponCode ? appliedCoupon?.type ?? null : null);
+      setOrderResult(result);
       setIsOrdered(true);
-      try { await clearCart(); } catch { setCartError('Zamówienie zostało zapisane, ale koszyk nie został wyczyszczony.'); }
+      // Serwer usunął z koszyka zamówione pozycje (dodane w międzyczasie zostają) — odświeżamy stan lokalny.
+      removeCoupon();
+      try { await refreshCart(); } catch { setCartError('Zamówienie zostało zapisane, ale nie udało się odświeżyć koszyka.'); }
     } catch (err) {
       console.error('Nie udało się zapisać zamówienia:', err);
-      setOrderError('Nie udało się zapisać zamówienia. Sprawdź połączenie i spróbuj ponownie.');
+      setOrderError(err instanceof OrderError ? err.message : 'Nie udało się zapisać zamówienia. Sprawdź połączenie i spróbuj ponownie.');
     } finally {
       setIsSubmitting(false);
     }
@@ -195,7 +200,7 @@ export const CheckoutPage: React.FC = () => {
 
       <form onSubmit={handleSubmit}>
         <UnavailableCartNotice />
-        {orderError && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{orderError}</p>}
+        {orderError && <p ref={orderErrorRef} role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{orderError}</p>}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* LEFT COLUMN: Customer info, Delivery, Payment (7 cols) */}
           <div className="lg:col-span-7 space-y-6">
@@ -210,10 +215,12 @@ export const CheckoutPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
+                  <label htmlFor="checkout-name" className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
                     Imię i Nazwisko *
                   </label>
                   <input
+                    id="checkout-name"
+                    autoComplete="name"
                     type="text"
                     required
                     placeholder="np. Jan Kowalski"
@@ -224,10 +231,12 @@ export const CheckoutPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
+                  <label htmlFor="checkout-email" className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
                     Adres Email *
                   </label>
                   <input
+                    id="checkout-email"
+                    autoComplete="email"
                     type="email"
                     required
                     placeholder="jan@example.com"
@@ -238,10 +247,12 @@ export const CheckoutPage: React.FC = () => {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
+                  <label htmlFor="checkout-phone" className="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider text-[10px]">
                     Numer Telefonu (powiadomienia SMS o paczce) *
                   </label>
                   <input
+                    id="checkout-phone"
+                    autoComplete="tel"
                     type="tel"
                     required
                     placeholder="+48 500 000 000"
@@ -262,11 +273,21 @@ export const CheckoutPage: React.FC = () => {
                 <h3 className="font-extrabold text-sm text-slate-900">Sposób Dostawy</h3>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-3" role="radiogroup" aria-label="Sposób dostawy">
                 {/* InPost Paczkomat 24/7 Option */}
                 <div
+                  role="radio"
+                  aria-checked={deliveryMethod === 'paczkomat'}
+                  tabIndex={0}
                   onClick={() => setDeliveryMethod('paczkomat')}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDeliveryMethod('paczkomat');
+                    }
+                  }}
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     deliveryMethod === 'paczkomat'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -288,16 +309,17 @@ export const CheckoutPage: React.FC = () => {
                       </div>
                     </div>
                     <span className="font-black text-xs text-slate-900">
-                      {isFreeShipping ? <span className="text-emerald-600 font-bold">0.00 zł</span> : '14.99 zł'}
+                      {isFreeShipping ? <span className="text-emerald-600 font-bold">0.00 zł</span> : `${DELIVERY_PRICES.paczkomat.toFixed(2)} zł`}
                     </span>
                   </div>
 
                   {deliveryMethod === 'paczkomat' && (
                     <div className="mt-3 pt-3 border-t border-purple-100">
-                      <label className="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
+                      <label htmlFor="checkout-paczkomat" className="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
                         Wybrany Paczkomat lub miasto:
                       </label>
                       <input
+                        id="checkout-paczkomat"
                         type="text"
                         required
                         value={paczkomatCode}
@@ -311,8 +333,18 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* Kurier Option */}
                 <div
+                  role="radio"
+                  aria-checked={deliveryMethod === 'kurier'}
+                  tabIndex={0}
                   onClick={() => setDeliveryMethod('kurier')}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDeliveryMethod('kurier');
+                    }
+                  }}
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     deliveryMethod === 'kurier'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -334,16 +366,18 @@ export const CheckoutPage: React.FC = () => {
                       </div>
                     </div>
                     <span className="font-black text-xs text-slate-900">
-                      {isFreeShipping ? <span className="text-emerald-600 font-bold">0.00 zł</span> : '16.99 zł'}
+                      {isFreeShipping ? <span className="text-emerald-600 font-bold">0.00 zł</span> : `${DELIVERY_PRICES.kurier.toFixed(2)} zł`}
                     </span>
                   </div>
 
                   {deliveryMethod === 'kurier' && (
                     <div className="mt-3 pt-3 border-t border-purple-100">
-                      <label className="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
+                      <label htmlFor="checkout-address" className="block text-[10px] font-black uppercase tracking-wider text-slate-600 mb-1">
                         Adres do doręczenia:
                       </label>
                       <input
+                        id="checkout-address"
+                        autoComplete="street-address"
                         type="text"
                         required
                         value={address}
@@ -357,8 +391,18 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* Odbiór w szkole */}
                 <div
+                  role="radio"
+                  aria-checked={deliveryMethod === 'szkola'}
+                  tabIndex={0}
                   onClick={() => setDeliveryMethod('szkola')}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDeliveryMethod('szkola');
+                    }
+                  }}
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     deliveryMethod === 'szkola'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -394,11 +438,20 @@ export const CheckoutPage: React.FC = () => {
                 <h3 className="font-extrabold text-sm text-slate-900">Metoda Płatności</h3>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" role="radiogroup" aria-label="Metoda płatności">
                 {/* BLIK Card */}
                 <div
+                  role="radio"
+                  aria-checked={paymentMethod === 'blik'}
+                  tabIndex={0}
                   onClick={() => setPaymentMethod('blik')}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setPaymentMethod('blik');
+                    }
+                  }}
+                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     paymentMethod === 'blik'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs ring-1 ring-purple-600/20'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -420,8 +473,17 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* Karta / Szybki Przelew Card */}
                 <div
+                  role="radio"
+                  aria-checked={paymentMethod === 'karta'}
+                  tabIndex={0}
                   onClick={() => setPaymentMethod('karta')}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setPaymentMethod('karta');
+                    }
+                  }}
+                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     paymentMethod === 'karta'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs ring-1 ring-purple-600/20'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -438,8 +500,17 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* PayPo Card */}
                 <div
+                  role="radio"
+                  aria-checked={paymentMethod === 'paypo'}
+                  tabIndex={0}
                   onClick={() => setPaymentMethod('paypo')}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setPaymentMethod('paypo');
+                    }
+                  }}
+                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                     paymentMethod === 'paypo'
                       ? 'border-purple-600 bg-purple-50/40 shadow-xs ring-1 ring-purple-600/20'
                       : 'border-[#DDD8CD] bg-[#FAF8F5] hover:border-purple-300'
@@ -459,11 +530,14 @@ export const CheckoutPage: React.FC = () => {
               {/* BLIK Code Input if BLIK selected */}
               {paymentMethod === 'blik' && (
                 <div className="mt-3 p-3.5 rounded-2xl bg-[#FAF8F5] border border-purple-200 space-y-2">
-                  <label className="block text-[11px] font-black uppercase tracking-wider text-slate-700">
+                  <label htmlFor="checkout-blik" className="block text-[11px] font-black uppercase tracking-wider text-slate-700">
                     Podaj 6-cyfrowy kod BLIK z aplikacji banku:
                   </label>
                   <div className="flex gap-2">
                     <input
+                      id="checkout-blik"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                       type="text"
                       maxLength={6}
                       value={blikCode}

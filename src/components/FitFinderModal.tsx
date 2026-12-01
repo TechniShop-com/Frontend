@@ -194,6 +194,47 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
   const [build, setBuild] = useState<BodyBuild>(saved?.build || 'REGULAR');
   const [preference, setPreference] = useState<FitPreference>(saved?.preference || 'REGULAR');
   const [step, setStep] = useState<'form' | 'result'>('form');
+  // Tekst pól liczbowych — pozwala swobodnie wpisywać wartość, walidacja przy opuszczeniu pola
+  const [heightText, setHeightText] = useState(String(height));
+  const [weightText, setWeightText] = useState(String(weight));
+
+  useEffect(() => {
+    setHeightText(String(height));
+  }, [height]);
+
+  useEffect(() => {
+    setWeightText(String(weight));
+  }, [weight]);
+
+  const handleNumberChange = (
+    value: string,
+    min: number,
+    max: number,
+    setText: (value: string) => void,
+    commit: (value: number) => void
+  ) => {
+    setText(value);
+    const parsed = Number(value);
+    if (value.trim() !== '' && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+      commit(Math.round(parsed));
+    }
+  };
+
+  const handleNumberBlur = (
+    value: string,
+    current: number,
+    min: number,
+    max: number,
+    setText: (value: string) => void,
+    commit: (value: number) => void
+  ) => {
+    const parsed = Number(value);
+    const next = value.trim() === '' || !Number.isFinite(parsed)
+      ? current
+      : Math.max(min, Math.min(max, Math.round(parsed)));
+    commit(next);
+    setText(String(next));
+  };
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
@@ -358,19 +399,20 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#EBE6DD] space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center space-x-1.5">
+                    <label htmlFor="fitfinder-height" className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center space-x-1.5">
                       <Ruler className="w-4 h-4 text-purple-600" />
                       <span>Wzrost</span>
                     </label>
                     <div className="flex items-baseline space-x-1">
                       <input
+                        id="fitfinder-height"
                         type="number"
+                        inputMode="numeric"
                         min={145}
                         max={210}
-                        value={height}
-                        onChange={(e) =>
-                          setHeight(Math.max(145, Math.min(210, Number(e.target.value) || 145)))
-                        }
+                        value={heightText}
+                        onChange={(e) => handleNumberChange(e.target.value, 145, 210, setHeightText, setHeight)}
+                        onBlur={(e) => handleNumberBlur(e.target.value, height, 145, 210, setHeightText, setHeight)}
                         className="w-16 text-right font-black text-lg text-purple-700 bg-white border border-[#DDD8CD] rounded-lg px-2 py-0.5"
                       />
                       <span className="text-xs font-bold text-slate-500">cm</span>
@@ -381,6 +423,7 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
                     min={145}
                     max={210}
                     value={height}
+                    aria-label="Wzrost w cm"
                     onChange={(e) => setHeight(Number(e.target.value))}
                     className="w-full accent-purple-600 cursor-pointer"
                   />
@@ -393,19 +436,20 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
 
                 <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#EBE6DD] space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center space-x-1.5">
+                    <label htmlFor="fitfinder-weight" className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center space-x-1.5">
                       <Sliders className="w-4 h-4 text-purple-600" />
                       <span>Waga</span>
                     </label>
                     <div className="flex items-baseline space-x-1">
                       <input
+                        id="fitfinder-weight"
                         type="number"
+                        inputMode="numeric"
                         min={40}
                         max={130}
-                        value={weight}
-                        onChange={(e) =>
-                          setWeight(Math.max(40, Math.min(130, Number(e.target.value) || 40)))
-                        }
+                        value={weightText}
+                        onChange={(e) => handleNumberChange(e.target.value, 40, 130, setWeightText, setWeight)}
+                        onBlur={(e) => handleNumberBlur(e.target.value, weight, 40, 130, setWeightText, setWeight)}
                         className="w-16 text-right font-black text-lg text-purple-700 bg-white border border-[#DDD8CD] rounded-lg px-2 py-0.5"
                       />
                       <span className="text-xs font-bold text-slate-500">kg</span>
@@ -416,6 +460,7 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
                     min={40}
                     max={130}
                     value={weight}
+                    aria-label="Waga w kg"
                     onChange={(e) => setWeight(Number(e.target.value))}
                     className="w-full accent-purple-600 cursor-pointer"
                   />

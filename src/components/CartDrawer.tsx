@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { PromoCodeBox } from './PromoCodeBox';
@@ -14,6 +14,7 @@ import {
   Check,
   ShieldCheck,
 } from 'lucide-react';
+import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 
 export const CartDrawer: React.FC = () => {
   const {
@@ -30,10 +31,13 @@ export const CartDrawer: React.FC = () => {
     unavailableCount,
   } = useCart();
   const navigate = useNavigate();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Close on Escape key
+  // Close on Escape key (only when no layer above already handled it)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && isCartDrawerOpen) {
         closeCartDrawer();
       }
@@ -41,6 +45,36 @@ export const CartDrawer: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isCartDrawerOpen, closeCartDrawer]);
+
+  // Focus management: focus close button on open, trap Tab, restore focus on close
+  useEffect(() => {
+    if (!isCartDrawerOpen) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+
+    const handleTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+      } else if (event.shiftKey && (document.activeElement === first || !panelRef.current.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !panelRef.current.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleTab);
+    return () => {
+      document.removeEventListener('keydown', handleTab);
+      previouslyFocused?.focus();
+    };
+  }, [isCartDrawerOpen]);
 
   // Lock body scroll when drawer is open
   useEffect(() => {
@@ -54,15 +88,15 @@ export const CartDrawer: React.FC = () => {
 
   if (!isCartDrawerOpen) return null;
 
-  const freeShippingThreshold = 200;
+  const freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   const isFreeShipping = subtotalPrice >= freeShippingThreshold || isFreeShippingPromo;
   const remainingForFreeShipping = Math.max(0, freeShippingThreshold - subtotalPrice);
   const progressPercent = isFreeShippingPromo
     ? 100
     : Math.min(100, Math.round((subtotalPrice / freeShippingThreshold) * 100));
-  const deliveryCost = isFreeShipping || subtotalPrice === 0 ? 0 : 14.99;
+  const deliveryCost = isFreeShipping || subtotalPrice === 0 ? 0 : DELIVERY_PRICES.paczkomat;
   const totalWithShipping = totalPrice + deliveryCost;
-  const originalTotalWithShipping = subtotalPrice + (subtotalPrice >= freeShippingThreshold ? 0 : 14.99);
+  const originalTotalWithShipping = subtotalPrice + (subtotalPrice >= freeShippingThreshold ? 0 : DELIVERY_PRICES.paczkomat);
 
   return (
     <div className="fixed inset-0 z-[100] overflow-hidden">
@@ -73,18 +107,26 @@ export const CartDrawer: React.FC = () => {
       />
 
       <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-[#FAF8F5] border-l border-[#E3DDD2] shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 ease-out">
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cart-drawer-title"
+          className="w-screen max-w-md bg-[#FAF8F5] border-l border-[#E3DDD2] shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 ease-out"
+        >
           {/* Header */}
           <div className="px-5 py-4 border-b border-[#E3DDD2] bg-[#EFECE4] flex items-center justify-between">
             <div className="flex items-center space-x-2.5">
               <ShoppingBag className="w-5 h-5 text-purple-700" />
-              <h2 className="text-base font-black text-slate-900 tracking-tight">Twój Koszyk</h2>
+              <h2 id="cart-drawer-title" className="text-base font-black text-slate-900 tracking-tight">Twój Koszyk</h2>
               <span className="text-xs px-2.5 py-0.5 bg-white text-purple-700 font-extrabold rounded-full border border-[#DDD8CD] shadow-xs">
                 {cart.reduce((sum, item) => sum + item.quantity, 0)}
               </span>
             </div>
             <button
+              ref={closeButtonRef}
               onClick={closeCartDrawer}
+              aria-label="Zamknij koszyk"
               className="w-8 h-8 rounded-full bg-white hover:bg-slate-100 border border-[#DDD8CD] text-slate-600 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
               title="Zamknij"
             >
@@ -150,6 +192,8 @@ export const CartDrawer: React.FC = () => {
                   <img
                     src={item.product.imageUrl}
                     alt={item.product.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-16 h-20 object-cover rounded-xl border border-[#DDD8CD] bg-white shrink-0"
                   />
                   <div className="flex-1 min-w-0">
@@ -171,6 +215,7 @@ export const CartDrawer: React.FC = () => {
                           onClick={() => updateQuantity(index, -1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zmniejsz ilość"
+                          aria-label={`Zmniejsz ilość: ${item.product.title}`}
                         >
                           <Minus className="w-3 h-3" />
                         </button>
@@ -181,6 +226,7 @@ export const CartDrawer: React.FC = () => {
                           onClick={() => updateQuantity(index, 1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zwiększ ilość"
+                          aria-label={`Zwiększ ilość: ${item.product.title}`}
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -190,6 +236,7 @@ export const CartDrawer: React.FC = () => {
                         onClick={() => removeFromCart(index)}
                         className="text-slate-400 hover:text-red-500 p-1 transition-colors cursor-pointer"
                         title="Usuń pozycję"
+                        aria-label={`Usuń pozycję: ${item.product.title}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -230,7 +277,7 @@ export const CartDrawer: React.FC = () => {
                     {isFreeShipping ? (
                       <span className="text-emerald-700 font-extrabold">0.00 zł (Darmowa)</span>
                     ) : (
-                      <span>14.99 zł</span>
+                      <span>{DELIVERY_PRICES.paczkomat.toFixed(2)} zł</span>
                     )}
                   </span>
                 </div>

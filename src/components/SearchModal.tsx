@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -72,36 +72,46 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
     }
   }, [isOpen]);
 
-  // Blokada przewijania tła
+  // Blokada przewijania tła (z przywróceniem poprzedniej wartości, np. blokady koszyka)
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
+    if (!isOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = previousOverflow;
     };
   }, [isOpen]);
 
   // Filtrowanie produktów na żywo z tolerancją literówek (Fuzzy Search)
+  const deferredQuery = useDeferredValue(query);
   const searchResult = useMemo(() => {
-    return searchProductsFuzzy(products, query);
-  }, [products, query]);
+    return searchProductsFuzzy(products, deferredQuery);
+  }, [products, deferredQuery]);
 
   const filteredProducts = searchResult.results;
   const suggestedCorrection = searchResult.suggestedCorrection;
   const hasFuzzyMatch = searchResult.hasFuzzyMatch;
 
-  // Obsługa nawigacji klawiaturą (góra / dół / enter / esc)
+  // Esc zamyka tylko wyszukiwarkę (faza capture, aby niższe warstwy, np. koszyk, nie zamknęły się razem z nią)
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', handleEscape, true);
+    return () => window.removeEventListener('keydown', handleEscape, true);
+  }, [isOpen, onClose]);
+
+  // Obsługa nawigacji klawiaturą (góra / dół / enter) — tylko gdy fokus jest w polu wyszukiwania
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
+      if (e.target !== inputRef.current) return;
 
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (filteredProducts.length > 0) {
           setSelectedIndex((prev) => (prev + 1) % filteredProducts.length);
@@ -127,10 +137,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
 
   // Scroll do wybranego elementu na klawiaturze
   useEffect(() => {
-    if (listRef.current && listRef.current.children[selectedIndex]) {
-      const activeEl = listRef.current.children[selectedIndex] as HTMLElement;
-      activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-index="${selectedIndex}"]`);
+    activeEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [selectedIndex]);
 
   const handleSelectProduct = (productId: string) => {
@@ -185,6 +193,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
 
       <div className="min-h-full flex items-start justify-center p-4 sm:p-6 lg:p-10">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Wyszukiwarka produktów"
           onClick={(e) => e.stopPropagation()}
           className="relative w-full max-w-2xl bg-[#FAF8F5] border border-[#E3DDD2] rounded-3xl shadow-2xl overflow-hidden mt-6 sm:mt-12 animate-in zoom-in-95 fade-in duration-200"
         >
@@ -194,6 +205,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
             <input
               ref={inputRef}
               type="text"
+              aria-label="Szukaj produktów"
+              aria-controls="search-results-listbox"
+              aria-activedescendant={query.trim() && filteredProducts.length > 0 ? `search-option-${selectedIndex}` : undefined}
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -210,6 +224,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                 }}
                 className="w-7 h-7 rounded-full bg-[#EFECE4] hover:bg-[#E3DDD2] text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer"
                 title="Wyczyść"
+                aria-label="Wyczyść wyszukiwanie"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -219,6 +234,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
               className="px-2.5 py-1 text-[11px] font-black uppercase text-slate-500 bg-[#FAF7F2] hover:bg-[#EFECE4] rounded-lg border border-[#DDD8CD] transition-colors cursor-pointer hidden sm:block"
             >
               ESC
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Zamknij wyszukiwarkę"
+              className="w-7 h-7 shrink-0 text-slate-500 bg-[#FAF7F2] hover:bg-[#EFECE4] rounded-lg border border-[#DDD8CD] transition-colors cursor-pointer flex items-center justify-center sm:hidden"
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
 
@@ -268,6 +291,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                         <img
                           src={item.imageUrl}
                           alt={item.title}
+                          loading="lazy"
+                          decoding="async"
                           className="w-14 h-14 rounded-xl object-cover border border-[#EBE6DD] group-hover:scale-105 transition-transform shrink-0"
                         />
                         <div className="min-w-0 flex-1">
@@ -348,11 +373,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                     </span>
                   </div>
 
+                  <div id="search-results-listbox" role="listbox" aria-label="Wyniki wyszukiwania" className="space-y-2">
                   {filteredProducts.map((item, idx) => {
                     const isSelected = idx === selectedIndex;
                     return (
                       <div
                         key={item.id}
+                        id={`search-option-${idx}`}
+                        data-index={idx}
+                        role="option"
+                        aria-selected={isSelected}
                         onClick={() => handleSelectProduct(item.id)}
                         onMouseEnter={() => setSelectedIndex(idx)}
                         className={`group flex items-center justify-between p-3 rounded-2xl transition-all cursor-pointer border ${
@@ -365,6 +395,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                           <img
                             src={item.imageUrl}
                             alt={item.title}
+                            loading="lazy"
+                            decoding="async"
                             className="w-12 h-12 rounded-xl object-cover shrink-0 border border-[#E3DDD2] bg-[#FAF7F2]"
                           />
                           <div className="min-w-0">
@@ -422,6 +454,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                     </div>
                   );
                 })}
+                  </div>
                 </div>
               </div>
             )}

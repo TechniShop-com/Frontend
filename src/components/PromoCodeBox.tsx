@@ -5,7 +5,6 @@ import {
   Check,
   X,
   Loader2,
-  Percent,
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
@@ -15,14 +14,14 @@ interface PromoCodeBoxProps {
 }
 
 export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) => {
-  const { coupon, applyCoupon, removeCoupon, discountAmount, subtotalPrice } = useCart();
+  const { coupon, isCouponVerified, isCouponApplicable, applyCoupon, removeCoupon, discountAmount } = useCart();
   const [inputCode, setInputCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isOpen, setIsOpen] = useState(Boolean(coupon));
 
-  const handleApply = async (codeToApply?: string) => {
-    const code = (codeToApply || inputCode).trim().toUpperCase();
+  const handleApply = async () => {
+    const code = inputCode.trim().toUpperCase();
     if (!code) {
       setFeedback({ type: 'error', text: 'Wpisz kod rabatowy' });
       return;
@@ -52,12 +51,6 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
     setInputCode('');
   };
 
-  const quickCodes = [
-    { code: 'TECHNI20', label: 'TECHNI20 (-20%)', desc: 'Zniżka szkolna' },
-    { code: 'START30', label: 'START30 (-30 zł)', desc: 'Od 120 zł' },
-    { code: 'FREESHIP', label: 'FREESHIP', desc: 'Darmowa dostawa' },
-  ];
-
   // Jeśli kupon jest już aktywny
   if (coupon) {
     return (
@@ -72,9 +65,19 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
                 <span className="font-black text-xs text-purple-900 tracking-wider font-mono bg-purple-100/90 px-2 py-0.5 rounded-lg border border-purple-200">
                   {coupon.code}
                 </span>
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
-                  <Check className="w-3 h-3 text-emerald-600" /> Aktywny
-                </span>
+                {!isCouponVerified ? (
+                  <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
+                    <AlertCircle className="w-3 h-3 text-slate-500" /> Niezweryfikowany
+                  </span>
+                ) : isCouponApplicable ? (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
+                    <Check className="w-3 h-3 text-emerald-600" /> Aktywny
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-bold text-amber-700 bg-amber-100/80 px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
+                    <AlertCircle className="w-3 h-3 text-amber-600" /> Nieaktywny
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-600 font-medium truncate mt-0.5">
                 {coupon.description}
@@ -87,12 +90,22 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
             type="button"
             className="w-7 h-7 rounded-lg bg-white hover:bg-red-50 text-slate-400 hover:text-red-600 border border-[#DDD8CD] hover:border-red-200 flex items-center justify-center shrink-0 transition-colors shadow-2xs cursor-pointer"
             title="Usuń kod rabatowy"
+            aria-label="Usuń kod rabatowy"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* Wskaźnik oszczędności */}
+        {!isCouponVerified ? (
+          <p className="text-[11px] pt-1.5 border-t border-purple-100/80 text-slate-700 font-semibold" role="status">
+            Kod nie został jeszcze potwierdzony. Zaloguj się albo usuń kod i wpisz go ponownie, aby naliczyć rabat.
+          </p>
+        ) : !isCouponApplicable ? (
+          <p className="text-[11px] pt-1.5 border-t border-purple-100/80 text-amber-800 font-semibold" role="status">
+            Minimalna kwota zamówienia: {(coupon.minOrderValue ?? 0).toFixed(2)} zł
+          </p>
+        ) : (
         <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-purple-100/80 text-purple-950 font-semibold">
           <span className="flex items-center gap-1">
             <span>Zaoszczędzona kwota:</span>
@@ -103,6 +116,7 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
               : `-${discountAmount.toFixed(2)} zł`}
           </span>
         </div>
+        )}
       </div>
     );
   }
@@ -177,30 +191,6 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
               <span>{feedback.text}</span>
             </div>
           )}
-
-          {/* Quick Clickable Suggestions (Dla błyskawicznego demo na nagraniu) */}
-          <div className="pt-1 border-t border-[#EAE4D9]/80">
-            <span className="text-[10px] text-slate-500 font-bold block mb-1.5">
-              Przetestuj kody promocyjne:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {quickCodes.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => {
-                    setInputCode(item.code);
-                    handleApply(item.code);
-                  }}
-                  className="px-2 py-1 rounded-lg bg-white hover:bg-purple-50 hover:border-purple-300 border border-[#DDD8CD] text-[10px] font-mono font-bold text-slate-700 hover:text-purple-700 transition-all flex items-center gap-1 shadow-2xs cursor-pointer group"
-                  title={item.desc}
-                >
-                  <Percent className="w-2.5 h-2.5 text-purple-600 group-hover:scale-110 transition-transform" />
-                  <span>{item.code}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       )}
     </div>
