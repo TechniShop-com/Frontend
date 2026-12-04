@@ -1,10 +1,46 @@
 # Dezaktywacja i przywracanie konta
 
-Przycisk w ustawieniach wywołuje `deactivate-account` bez przekazywania identyfikatora użytkownika. Funkcja sprawdza sesję, zapisuje `profiles.is_deleted = true`, wylogowuje wszystkie sesje i blokuje logowanie przez Supabase Auth. Odpowiada `completed` dopiero po zakończeniu tych operacji. Konto i zamówienia pozostają w bazie. `deleted_at` zapisuje czas dezaktywacji; nie jest to automatyczna polityka retencji ani trwałe usunięcie danych.
+Przycisk w ustawieniach wywołuje `deactivate-account` bez przekazywania identyfikatora użytkownika. Funkcja sprawdza sesję, zapisuje `profiles.is_deleted = true`, wylogowuje wszystkie sesje i blokuje logowanie przez Supabase Auth. Odpowiada `completed` dopiero po zakończeniu tych operacji.
+
+### Stany konta i wznawianie (migracja `20261205120000`)
+
+| Stan | `is_deleted` | `deactivation_completed_at` | `restoration_started_at` |
+| --- | --- | --- | --- |
+| `active` | false | — | — |
+| `deactivating` | true | pusty | pusty |
+| `deactivated` | true | ustawiony | pusty |
+| `restoring` | true | — | ustawiony |
+
+Kroki funkcji: rozpoczęcie lub wznowienie (od tej chwili RLS blokuje dane) → wylogowanie wszystkich sesji → blokada w Auth → potwierdzenie.
+
+- **Wznawianie:** każdy krok jest idempotentny, a ponowne wywołanie dokańcza dezaktywację w stanie `deactivating`. Wcześniej ponowna próba kończyła się błędem „Active profile not found” i konto zostawało w połowie: dane były zablokowane, a logowanie nadal działało.
+- **Wylogowanie:** jest wykonywane „best effort”. Dane i tak blokuje RLS, a zablokowany użytkownik nie odświeży sesji.
+- **Blokada i potwierdzenie:** są ponawiane do 3 razy.
+- **Odpowiedzi funkcji:**
+  - `200 completed` — dezaktywacja zakończona;
+  - `202 pending` — dane już zablokowane, brakuje blokady w Auth albo potwierdzenia; wywołanie można bezpiecznie powtórzyć;
+  - `401`/`409`/`500` `not_started` — nic nie zmieniono.
+- **Aplikacja:**
+  - przy `pending` ponawia wywołanie raz;
+  - jeśli odpowiedź jest niejednoznaczna (np. zerwane połączenie), sprawdza stan konta przez RPC `my_account_state()`;
+  - przy logowaniu na konto w stanie `deactivating` dokańcza dezaktywację i zamyka sesję, zamiast zostawiać użytkownika „zalogowanego w Auth, wylogowanego w sklepie”.
+
+### Dokończenie zawieszonych dezaktywacji
+
+```sh
+node scripts/finish-deactivation.mjs --list        # konta w stanie deactivating dłużej niż 10 minut
+node scripts/finish-deactivation.mjs <user-uuid>   # blokada w Auth + potwierdzenie (idempotentne)
+node scripts/finish-deactivation.mjs --all
+```
+
+Skrypt wymaga tych samych zmiennych co `restore-account.mjs`. Konta w trakcie przywracania są pomijane przez bazę. Konto i zamówienia pozostają w bazie. `deleted_at` zapisuje czas dezaktywacji; nie jest to automatyczna polityka retencji ani trwałe usunięcie danych.
 
 Polityki RLS sprawdzają status konta i istnienie sesji po stronie bazy. Przywrócenie aktualizuje `sessions_valid_after`, więc nawet sesja powstała w trakcie przywracania nie odzyskuje dostępu. Zwykły klient nie może zmieniać pól blokady. Funkcja `send-order-email` sprawdza zamówienie przez RLS i wymaga, by należało do zalogowanego użytkownika; treść pochodzi z zamówienia w bazie, a wiadomość trafia wyłącznie na zweryfikowany adres e-mail konta w Supabase Auth (nie na adres wpisany w formularzu). Potwierdzenie można wysłać tylko raz i tylko w ciągu godziny od złożenia zamówienia. Dozwolone źródła przeglądarkowe ustawia sekret `ALLOWED_ORIGINS` (lista rozdzielona przecinkami); bez niego funkcja przyjmuje wyłącznie lokalny serwer Vite.
 
 ## Wdrożenie
+
+**Migracja `20261205120000_resumable_account_deactivation.sql` musi trafić do bazy przed nową wersją `deactivate-account`** — funkcja woła `begin_or_resume_account_deactivation`. Stara wersja funkcji działa z nową migracją bez zmian (`complete_account_deactivation` stała się tylko idempotentna).
+
 
 W projekcie produkcyjnym TechniShop migracja `20261104210428` oraz funkcje `deactivate-account` i `send-order-email` zostały wdrożone 4 listopada 2026 r. Migracji nie należy stosować ponownie w tym projekcie. Interfejs pozostaje w PR-ze #11 do czasu jego zmergowania i wdrożenia aplikacji.
 
@@ -21,9 +57,12 @@ Przywrócenie wymaga **zarówno** odblokowania w Auth, jak i zmiany statusu w ba
 
 Skrypt przyjmuje tylko konto z potwierdzoną dezaktywacją. Zabezpiecza jednoczesne próby, odblokowuje Auth, zmienia status i pozostawia starsze sesje zablokowane. W razie błędu stara się ponownie zablokować Auth; jeśli proces zostanie przerwany, konto może wymagać ręcznego uzgodnienia. Przed wznowieniem sprawdź `is_deleted`, `deactivation_completed_at`, `restoration_started_at` i blokadę w Auth. Nie uruchamiaj równocześnie innych operacji na tym koncie. Pole `restoration_started_at` pozostawione po przerwaniu operacji wymaga interwencji zaufanego operatora.
 
-Jeśli `is_deleted = true`, a `deactivation_completed_at` jest puste, dezaktywacja nie została potwierdzona. Konto pozostaje odcięte od danych przez RLS, ale zależnie od miejsca błędu blokada logowania w Auth może wymagać dokończenia. Operator powinien zablokować konto w Auth, sprawdzić sesje i dopiero po uzgodnieniu oznaczyć proces jako zakończony. Nie zakładaj sukcesu na podstawie samego statusu w interfejsie.
+Jeśli `is_deleted = true`, a `deactivation_completed_at` jest puste (stan `deactivating`), dezaktywacja nie została potwierdzona. Konto jest odcięte od danych przez RLS. Dokończ je skryptem `scripts/finish-deactivation.mjs` (patrz wyżej) albo poczekaj, aż użytkownik spróbuje się zalogować — aplikacja wtedy sama ją dokończy.
 
 ## Lokalne testy
+
+Logika kroków funkcji (`supabase/functions/deactivate-account/flow.ts`) ma testy jednostkowe w `npm test`, a funkcje SQL wznawiania — test na PGlite: `node supabase/tests/deactivation-recovery.mjs` (bez Dockera).
+
 
 `supabase/tests/local_base_fixture.sql` odtwarza wyłącznie minimalny schemat testowy i nie zawiera danych produkcyjnych. Na pustej lokalnej bazie Supabase zastosuj ten fixture, a następnie migrację; uruchom `npx supabase functions serve` i `node supabase/tests/account-deactivation.mjs`. Test tworzy wyłącznie konta `example.invalid`, sprawdza uprawnienia, dezaktywację, blokadę logowania i sesji, zachowanie zamówienia, wpływ na drugie konto, błąd Auth oraz przywrócenie, po czym usuwa dane testowe. Nie wysyła wiadomości.
 
