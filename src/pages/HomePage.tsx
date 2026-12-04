@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Product } from '../types';
 import { getProducts } from '../services/api';
+import { getProductImagePublicUrl } from '../lib/supabase';
 import {
   ShoppingBag,
   Star,
@@ -142,7 +143,7 @@ export const HomePage: React.FC<HomePageProps> = () => {
           className="group relative focus:outline-none focus-visible:ring-4 focus-visible:ring-purple-400/60 rounded-3xl overflow-hidden bg-slate-950 border border-[#E2DDD3] shadow-md hover:shadow-xl hover:shadow-purple-950/15 transition-all duration-300 cursor-pointer min-h-[200px] sm:min-h-[240px] flex items-center"
         >
           <img
-            src="https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=1600&q=80"
+            src={getProductImagePublicUrl('photo-1556905055-8f358a7a47b2.avif')}
             alt=""
             className="absolute inset-0 w-full h-full object-cover object-center opacity-40 group-hover:scale-105 group-hover:opacity-50 transition-all duration-700 ease-out"
           />
@@ -175,7 +176,7 @@ export const HomePage: React.FC<HomePageProps> = () => {
           className="group relative focus:outline-none focus-visible:ring-4 focus-visible:ring-purple-400/60 rounded-3xl overflow-hidden bg-slate-950 border border-[#E2DDD3] shadow-md hover:shadow-xl hover:shadow-indigo-950/15 transition-all duration-300 cursor-pointer min-h-[200px] sm:min-h-[240px] flex items-center"
         >
           <img
-            src="https://images.unsplash.com/photo-1527719327859-c6ce80353573?auto=format&fit=crop&w=1600&q=80"
+            src={getProductImagePublicUrl('photo-1527719327859-c6ce80353573.avif')}
             alt=""
             className="absolute inset-0 w-full h-full object-cover object-center opacity-40 group-hover:scale-105 group-hover:opacity-50 transition-all duration-700 ease-out"
           />

@@ -20,7 +20,9 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { SearchModal } from './SearchModal';
-import { supabase } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, getProductImagePublicUrl } from '../lib/supabase';
+import { getProductById } from '../services/api';
+import { Product } from '../types';
 
 interface NavbarProps {
   activeBrand?: string;
@@ -37,10 +39,24 @@ export const Navbar: React.FC<NavbarProps> = () => {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [hasPanelAccess, setHasPanelAccess] = useState(false);
+  const [featuredProduct, setFeaturedProduct] = useState<Product | null>(null);
+  const featuredFetchedRef = useRef(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isDropdownOpen || !isSupabaseConfigured || featuredFetchedRef.current) return;
+    featuredFetchedRef.current = true;
+    let active = true;
+    void getProductById('hoodie-1')
+      .then((product) => {
+        if (active && product) setFeaturedProduct(product);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isDropdownOpen]);
 
   useEffect(() => {
     let active = true;
@@ -367,13 +383,13 @@ export const Navbar: React.FC<NavbarProps> = () => {
                     <div
                       onClick={() => {
                         setIsDropdownOpen(false);
-                        navigate('/product/hoodie-1');
+                        navigate(`/product/${featuredProduct?.id ?? 'hoodie-1'}`);
                       }}
                       className="relative h-full w-full rounded-2xl overflow-hidden cursor-pointer group/card flex flex-col justify-between p-3.5 bg-slate-900 border border-purple-500/20 shadow-md min-h-[220px]"
                     >
                       <img
-                        src="https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=600&q=80"
-                        alt="Bluza Hoodie Techni Signature"
+                        src={featuredProduct?.images?.[0] || featuredProduct?.imageUrl || getProductImagePublicUrl('photo-1556905055-8f358a7a47b2.avif')}
+                        alt={featuredProduct?.title ?? 'Bluza Hoodie Techni Signature'}
                         className="absolute inset-0 w-full h-full object-cover opacity-45 group-hover/card:scale-105 group-hover/card:opacity-55 transition-all duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
@@ -387,10 +403,12 @@ export const Navbar: React.FC<NavbarProps> = () => {
                       <div className="relative z-10 space-y-1">
                         <span className="text-[10px] font-bold text-purple-300 uppercase tracking-wider block">Wybór Sezonu</span>
                         <h4 className="text-xs font-black text-white group-hover/card:text-purple-200 transition-colors leading-snug">
-                          Bluza Hoodie Signature
+                          {featuredProduct?.title ?? 'Bluza Hoodie Signature'}
                         </h4>
                         <div className="flex items-center justify-between pt-1">
-                          <span className="text-xs font-extrabold text-white">159.99 zł</span>
+                          <span className="text-xs font-extrabold text-white">
+                            {(featuredProduct?.price ?? 159.99).toFixed(2)} zł
+                          </span>
                           <span className="inline-flex items-center text-[10px] font-black text-purple-300 group-hover/card:text-white transition-colors">
                             Sprawdź <ArrowRight className="w-3 h-3 ml-1 group-hover/card:translate-x-0.5 transition-transform" />
                           </span>
