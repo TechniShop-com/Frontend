@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useCart } from '../context/CartContext';
+import { cartLineKey } from '../lib/cartLines';
 import { PromoCodeBox } from '../components/PromoCodeBox';
 import { UnavailableCartNotice } from '../components/UnavailableCartNotice';
 import {
@@ -569,8 +570,8 @@ export const CheckoutPage: React.FC = () => {
 
               {/* Item thumbnails */}
               <div className="space-y-3 max-h-64 overflow-y-auto pr-1 divide-y divide-[#EAE4D9]">
-                {cart.map((item, idx) => (
-                  <div key={idx} className="pt-2.5 first:pt-0 flex items-center space-x-3 text-xs">
+                {cart.map((item) => (
+                  <div key={cartLineKey(item)} className="pt-2.5 first:pt-0 flex items-center space-x-3 text-xs">
                     <img
                       src={item.product.imageUrl}
                       alt={item.product.title}

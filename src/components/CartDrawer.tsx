@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { cartLineKey } from '../lib/cartLines';
 import { PromoCodeBox } from './PromoCodeBox';
 import { UnavailableCartNotice } from './UnavailableCartNotice';
 import {
@@ -187,8 +188,8 @@ export const CartDrawer: React.FC = () => {
                 </button>
               </div>
             ) : (
-              cart.map((item, index) => (
-                <div key={index} className="py-3.5 first:pt-0 last:pb-0 flex items-center space-x-3.5">
+              cart.map((item) => (
+                <div key={cartLineKey(item)} className="py-3.5 first:pt-0 last:pb-0 flex items-center space-x-3.5">
                   <img
                     src={item.product.imageUrl}
                     alt={item.product.title}
@@ -212,7 +213,7 @@ export const CartDrawer: React.FC = () => {
                     <div className="flex items-center justify-between mt-2">
                       <div className="flex items-center border border-[#DDD8CD] rounded-lg bg-white">
                         <button
-                          onClick={() => updateQuantity(index, -1)}
+                          onClick={() => updateQuantity(cartLineKey(item), -1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zmniejsz ilość"
                           aria-label={`Zmniejsz ilość: ${item.product.title}`}
@@ -223,7 +224,7 @@ export const CartDrawer: React.FC = () => {
                           {item.quantity}
                         </span>
                         <button
-                          onClick={() => updateQuantity(index, 1)}
+                          onClick={() => updateQuantity(cartLineKey(item), 1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zwiększ ilość"
                           aria-label={`Zwiększ ilość: ${item.product.title}`}
@@ -233,7 +234,7 @@ export const CartDrawer: React.FC = () => {
                       </div>
 
                       <button
-                        onClick={() => removeFromCart(index)}
+                        onClick={() => removeFromCart(cartLineKey(item))}
                         className="text-slate-400 hover:text-red-500 p-1 transition-colors cursor-pointer"
                         title="Usuń pozycję"
                         aria-label={`Usuń pozycję: ${item.product.title}`}

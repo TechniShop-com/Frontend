@@ -11,6 +11,8 @@ import {
   cartSubtotal,
 } from '../services/api';
 import { useAuth } from './AuthContext';
+import { cartLineKey, cartReducer, lineQuantity, type CartAction } from '../lib/cartLines';
+import { createKeyedQueue, type KeyedQueue } from '../lib/keyedQueue';
 import { supabase } from '../lib/supabase';
 
 interface ApplyCouponResponse {
@@ -22,8 +24,9 @@ interface ApplyCouponResponse {
 interface CartContextType {
   cart: CartItem[];
   addToCart: (product: Product, color: string, size: string, quantity?: number) => Promise<void>;
-  removeFromCart: (index: number) => Promise<void>;
-  updateQuantity: (index: number, delta: number) => Promise<void>;
+  /** Pozycje adresowane kluczem `cartLineKey(item)`, nie indeksem. */
+  removeFromCart: (lineKey: string) => Promise<void>;
+  updateQuantity: (lineKey: string, delta: number) => Promise<void>;
   clearCart: () => Promise<void>;
   refreshCart: () => Promise<{ items: CartItem[]; unavailableIds: number[] }>;
   removeUnavailableItems: () => Promise<void>;
@@ -38,7 +41,6 @@ interface CartContextType {
   applyCoupon: (code: string) => Promise<ApplyCouponResponse>;
   removeCoupon: () => void;
   isFreeShippingPromo: boolean;
-  isLoading: boolean;
   isCartDrawerOpen: boolean;
   setIsCartDrawerOpen: (open: boolean) => void;
   openCartDrawer: () => void;
@@ -46,8 +48,6 @@ interface CartContextType {
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
-
-const itemKey = (productId: string, color: string, size: string) => `${productId}|${color}|${size}`;
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -73,7 +73,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Kupon z localStorage (np. z dawnych kodów zapisanych tylko w przeglądarce) nie jest
   // zaufany, dopóki serwer go nie potwierdzi po zalogowaniu.
   const [isCouponVerified, setIsCouponVerified] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
   const [unavailableIds, setUnavailableIds] = useState<number[]>([]);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
 
@@ -85,18 +84,55 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAuthenticatedRef = useRef(isAuthenticated);
   isAuthenticatedRef.current = isAuthenticated;
   const wasAuthenticated = useRef(false);
-  // Kolejka zapisów do API per produkt/kolor/rozmiar (bez wyścigów przy szybkich kliknięciach)
-  const addQueueRef = useRef(new Map<string, Promise<void>>());
+  // Każda zmiana koszyka przechodzi przez czysty reducer; ref jest aktualizowany od razu,
+  // więc kolejne kliknięcia w tym samym ticku widzą już poprzednią zmianę.
+  const applyCart = useCallback((action: CartAction) => {
+    const next = cartReducer(cartRef.current, action);
+    cartRef.current = next;
+    setCart(next);
+    return next;
+  }, []);
+
+  // Operacje serwerowe są szeregowane per pozycja (dodaj / zmień ilość / usuń), dzięki
+  // czemu np. usunięcie pozycji, która jeszcze się zapisuje, wykona się po jej zapisie,
+  // a nie obok niego. `lineIds` pamięta id z bazy także po lokalnym usunięciu pozycji.
+  const lineIdsRef = useRef(new Map<string, number>());
+  const needsResyncRef = useRef(false);
+  const refreshCartRef = useRef<() => Promise<unknown>>(async () => undefined);
+  const lineQueueRef = useRef<KeyedQueue | null>(null);
+  if (!lineQueueRef.current) {
+    lineQueueRef.current = createKeyedQueue({
+      onError: (err) => {
+        console.warn('Nie udało się zapisać zmiany w koszyku:', err);
+        needsResyncRef.current = true;
+      },
+      // Po błędzie wracamy do stanu z serwera, gdy wszystkie kolejki są puste.
+      onIdle: () => {
+        if (!needsResyncRef.current || !isAuthenticatedRef.current) return;
+        refreshCartRef.current().catch((err) => console.warn('Nie udało się odświeżyć koszyka:', err));
+      },
+    });
+  }
+  const lineQueue = lineQueueRef.current;
 
   const openCartDrawer = useCallback(() => setIsCartDrawerOpen(true), []);
   const closeCartDrawer = useCallback(() => setIsCartDrawerOpen(false), []);
 
   const refreshCart = useCallback(async () => {
+    // Najpierw dokończ oczekujące zapisy — inaczej odpowiedź serwera sprzed zapisu
+    // nadpisałaby świeże zmiany użytkownika.
+    await lineQueue.flush();
     const data = await getCart();
-    setCart(data.items);
+    lineIdsRef.current.clear();
+    for (const item of data.items) if (item.id != null) lineIdsRef.current.set(cartLineKey(item), item.id);
+    needsResyncRef.current = false;
+    applyCart({ type: 'replaceAll', items: data.items });
     setUnavailableIds(data.unavailableIds);
     return { items: data.items, unavailableIds: data.unavailableIds };
-  }, []);
+  }, [applyCart, lineQueue]);
+
+  refreshCartRef.current = refreshCart;
+  const enqueueLineOp = lineQueue.enqueue;
 
   const removeUnavailableItems = useCallback(async () => {
     try {
@@ -113,7 +149,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syncCart = async () => {
       if (!isAuthenticated) {
         if (wasAuthenticated.current) {
-          setCart([]);
+          applyCart({ type: 'clear' });
+          lineIdsRef.current.clear();
           setCoupon(null);
         }
         setIsCouponVerified(false);
@@ -121,22 +158,27 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       try {
-        setIsLoading(true);
-        // Przeniesienie koszyka gościa do konta użytkownika
-        const guestItems = cartRef.current.filter((item) => !item.id);
+        // Przeniesienie koszyka gościa do konta użytkownika. Każda przeniesiona pozycja
+        // od razu dostaje id z bazy, więc nieudane odświeżenie poniżej nie spowoduje
+        // ponownego przeniesienia (i podwojenia ilości) przy następnym logowaniu.
+        const guestItems = cartRef.current.filter((item) => item.id == null);
         for (const item of guestItems) {
+          if (cancelled) return;
+          const key = cartLineKey(item);
           try {
-            await addToCartApi(item.product.id, item.selectedColor, item.selectedSize, item.quantity);
-          } catch (err) {
-            console.warn('Nie udało się przenieść pozycji koszyka gościa:', err);
+            await enqueueLineOp(key, async (isLast) => {
+              const saved = await addToCartApi(item.product.id, item.selectedColor, item.selectedSize, item.quantity);
+              if (saved.id != null) lineIdsRef.current.set(key, saved.id);
+              applyCart({ type: 'lineSaved', key, saved, settled: isLast() });
+            });
+          } catch {
+            // Zalogowane w enqueueLineOp; pozycja zostaje w koszyku lokalnym.
           }
         }
         if (cancelled) return;
         await refreshCart();
       } catch (err) {
-        console.warn('Backend cart not reachable, using local storage cart.');
-      } finally {
-        setIsLoading(false);
+        console.warn('Backend cart not reachable, using local storage cart.', err);
       }
     };
     syncCart();
@@ -144,7 +186,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, refreshCart]);
+  }, [isAuthenticated, refreshCart, enqueueLineOp, applyCart]);
 
   // Zapis koszyka do localStorage przy każdej zmianie
   useEffect(() => {
@@ -196,95 +238,81 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const addToCart = useCallback(
     async (product: Product, color: string, size: string, quantity: number = 1) => {
-      const isSameItem = (item: CartItem) =>
-        item.product.id === product.id && item.selectedColor === color && item.selectedSize === size;
-
-      // Aktualizacja optymistyczna stanu lokalnego
-      setCart((prev) => {
-        const existing = prev.find(isSameItem);
-        if (existing) {
-          return prev.map((item) =>
-            item === existing ? { ...item, quantity: item.quantity + quantity } : item
-          );
-        }
-        return [...prev, { product, selectedColor: color, selectedSize: size, quantity }];
-      });
-
-      // Automatycznie otwieramy boczny drawer koszyka dla płynnego UX
+      if (!Number.isInteger(quantity) || quantity <= 0) return;
+      const key = cartLineKey({ product, selectedColor: color, selectedSize: size });
+      applyCart({ type: 'add', product, color, size, quantity });
       setIsCartDrawerOpen(true);
-
       if (!isAuthenticatedRef.current) return;
 
-      // Zapis koszyka przypisanego do zalogowanego użytkownika (szeregowo per pozycja).
-      const key = itemKey(product.id, color, size);
-      const queue = addQueueRef.current;
-      const previous = queue.get(key) ?? Promise.resolve();
-      const next = previous
-        .catch(() => undefined)
-        .then(async () => {
-          const saved = await addToCartApi(product.id, color, size, quantity);
-          setCart((prev) => prev.map((item) => (isSameItem(item) ? saved : item)));
-        });
-      queue.set(key, next);
       try {
-        await next;
-      } catch (err) {
-        console.warn('Nie udało się zapisać do bazy backendu:', err);
-        try {
-          await refreshCart();
-        } catch (refreshErr) {
-          console.warn('Nie udało się odświeżyć koszyka:', refreshErr);
-        }
-      } finally {
-        if (queue.get(key) === next) queue.delete(key);
+        await enqueueLineOp(key, async (isLast) => {
+          const saved = await addToCartApi(product.id, color, size, quantity);
+          if (saved.id != null) lineIdsRef.current.set(key, saved.id);
+          applyCart({ type: 'lineSaved', key, saved, settled: isLast() });
+        });
+      } catch {
+        // Obsłużone w enqueueLineOp (ponowna synchronizacja z serwerem).
       }
     },
-    [refreshCart]
+    [applyCart, enqueueLineOp]
   );
 
-  const updateQuantity = useCallback(async (index: number, delta: number) => {
-    const current = cartRef.current[index];
-    if (!current) return;
-    const nextQuantity = current.quantity + delta;
-    setCart((prev) =>
-      prev
-        .map((item, idx) => {
-          if (idx === index) {
-            const newQty = item.quantity + delta;
-            return newQty > 0 ? { ...item, quantity: newQty } : null;
-          }
-          return item;
-        })
-        .filter((item): item is CartItem => item !== null)
-    );
-    if (current.id && isAuthenticatedRef.current) {
-      try { await updateCartItemApi(current.id, nextQuantity); } catch (err) { console.warn('Błąd aktualizacji koszyka:', err); }
-    }
-  }, []);
-
-  const removeFromCart = useCallback(async (index: number) => {
-    const itemToRemove = cartRef.current[index];
-
-    setCart((prev) => prev.filter((_, i) => i !== index));
-
-    if (itemToRemove && itemToRemove.id && isAuthenticatedRef.current) {
+  const updateQuantity = useCallback(
+    async (key: string, delta: number) => {
+      if (lineQuantity(cartRef.current, key) === 0) return;
+      const next = applyCart({ type: 'changeQuantity', key, delta });
+      if (!isAuthenticatedRef.current) return;
+      // Docelowa ilość ustalona w chwili kliknięcia; operacje są szeregowane, więc
+      // ostatnie kliknięcie wygrywa niezależnie od kolejności odpowiedzi sieci.
+      const target = lineQuantity(next, key);
       try {
-        await removeCartItemApi(itemToRemove.id);
-      } catch (err) {
-        console.warn('Błąd usuwania pozycji z bazy backendu:', err);
+        await enqueueLineOp(key, async (isLast) => {
+          const id = lineIdsRef.current.get(key);
+          if (id == null) return;
+          if (target <= 0) {
+            await removeCartItemApi(id);
+            lineIdsRef.current.delete(key);
+            return;
+          }
+          const saved = await updateCartItemApi(id, target);
+          if (saved) applyCart({ type: 'lineSaved', key, saved, settled: isLast() });
+        });
+      } catch {
+        // Obsłużone w enqueueLineOp.
       }
-    }
-  }, []);
+    },
+    [applyCart, enqueueLineOp]
+  );
+
+  const removeFromCart = useCallback(
+    async (key: string) => {
+      if (lineQuantity(cartRef.current, key) === 0) return;
+      applyCart({ type: 'remove', key });
+      if (!isAuthenticatedRef.current) return;
+      try {
+        await enqueueLineOp(key, async () => {
+          const id = lineIdsRef.current.get(key);
+          if (id == null) return;
+          await removeCartItemApi(id);
+          lineIdsRef.current.delete(key);
+        });
+      } catch {
+        // Obsłużone w enqueueLineOp.
+      }
+    },
+    [applyCart, enqueueLineOp]
+  );
 
   const clearCart = useCallback(async () => {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
     if (data.session) await clearCartApi();
-    setCart([]);
+    applyCart({ type: 'clear' });
+    lineIdsRef.current.clear();
     setUnavailableIds([]);
     setCoupon(null);
     setIsCouponVerified(false);
-  }, []);
+  }, [applyCart]);
 
   // Obliczenia finansowe i rabatowe
   const subtotalPrice = useMemo(() => cartSubtotal(cart), [cart]);
@@ -342,7 +370,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       applyCoupon,
       removeCoupon,
       isFreeShippingPromo,
-      isLoading,
       isCartDrawerOpen,
       setIsCartDrawerOpen,
       openCartDrawer,
@@ -366,7 +393,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       applyCoupon,
       removeCoupon,
       isFreeShippingPromo,
-      isLoading,
       isCartDrawerOpen,
       openCartDrawer,
       closeCartDrawer,
