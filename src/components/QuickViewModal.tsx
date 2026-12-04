@@ -5,7 +5,6 @@ import {
   X,
   ShoppingBag,
   Zap,
-  Check,
   Star,
   Truck,
   RotateCcw,
@@ -33,18 +32,16 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
   onClose,
 }) => {
   const navigate = useNavigate();
-  const { addToCart } = useCart();
+  const { addToCart, closeCartDrawer } = useCart();
 
   const [selectedColor, setSelectedColor] = useState<string>('');
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
-  const [addedNotice, setAddedNotice] = useState<boolean>(false);
   const [reviewStats, setReviewStats] = useState<ReviewStats | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
-  const addedNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -52,20 +49,11 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
 
   useEffect(() => {
     if (product) {
-      setSelectedColor(product.colors[0] || 'Domyślny');
-      setSelectedSize(product.sizes[0] || 'M');
+      setSelectedColor(product.colors?.[0] || 'Domyślny');
+      setSelectedSize(product.sizes?.[0] || 'M');
       setQuantity(1);
-      setAddedNotice(false);
     }
   }, [product]);
-
-  useEffect(() => {
-    return () => {
-      if (addedNoticeTimerRef.current !== null) {
-        window.clearTimeout(addedNoticeTimerRef.current);
-      }
-    };
-  }, [product?.id]);
 
   // Load real review stats only when product doesn't carry an explicit rating
   useEffect(() => {
@@ -178,18 +166,13 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
   const handleAddToCart = async () => {
     if (!canPurchase) return;
     await addToCart(product, selectedColor, selectedSize, safeQuantity);
-    setAddedNotice(true);
-    if (addedNoticeTimerRef.current !== null) {
-      window.clearTimeout(addedNoticeTimerRef.current);
-    }
-    addedNoticeTimerRef.current = window.setTimeout(() => {
-      setAddedNotice(false);
-    }, 2000);
+    onClose();
   };
 
   const handleBuyNow = async () => {
     if (!canPurchase) return;
     await addToCart(product, selectedColor, selectedSize, safeQuantity);
+    closeCartDrawer();
     onClose();
     navigate('/checkout');
   };
@@ -468,8 +451,6 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
                   className={`w-full py-3.5 px-4 rounded-xl font-black text-xs shadow-md transition-all flex items-center justify-center space-x-2 ${
                     !canPurchase
                       ? 'bg-slate-200 text-slate-500 shadow-none cursor-not-allowed'
-                      : addedNotice
-                      ? 'bg-emerald-600 text-white shadow-emerald-600/30 scale-[1.01] cursor-pointer'
                       : 'bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white shadow-purple-600/25 hover:shadow-lg cursor-pointer'
                   }`}
                 >
@@ -481,11 +462,6 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
                           ? 'DOSTĘPNOŚĆ NIEPOTWIERDZONA'
                           : 'BRAK W MAGAZYNIE'}
                       </span>
-                    </>
-                  ) : addedNotice ? (
-                    <>
-                      <Check className="w-4 h-4 text-yellow-300" aria-hidden="true" />
-                      <span>DODANO DO KOSZYKA!</span>
                     </>
                   ) : (
                     <>

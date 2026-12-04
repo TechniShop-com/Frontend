@@ -292,11 +292,15 @@ export const ProductsPage: React.FC = () => {
                   </button>
 
                   {/* Quick View Center Button on Hover */}
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 pointer-events-none z-20">
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 pointer-events-none z-20"
+                  >
                     <button
                       type="button"
+                      tabIndex={-1}
                       onClick={(e) => handleOpenQuickView(e, product)}
-                      className="pointer-events-auto px-4 py-2 rounded-full bg-white/95 backdrop-blur-md hover:bg-purple-600 text-slate-800 hover:text-white font-black text-[11px] shadow-xl hover:shadow-purple-950/20 flex items-center space-x-1.5 transition-all transform translate-y-2 group-hover:translate-y-0 cursor-pointer"
+                      className="pointer-events-none group-hover:pointer-events-auto px-4 py-2 rounded-full bg-white/95 backdrop-blur-md hover:bg-purple-600 text-slate-800 hover:text-white font-black text-[11px] shadow-xl hover:shadow-purple-950/20 flex items-center space-x-1.5 transition-all transform translate-y-2 group-hover:translate-y-0 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>SZYBKI PODGLĄD</span>
