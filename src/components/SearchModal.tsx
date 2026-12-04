@@ -13,6 +13,7 @@ import {
 import { Product } from '../types';
 import { getProducts } from '../services/api';
 import { searchProductsFuzzy } from '../utils/fuzzySearch';
+import { useLayer } from '../hooks/useLayer';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -36,6 +37,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  // Każda zmiana zapytania (wpisanie, tag, podpowiedź, wyczyszczenie) zaczyna wybór od
+  // pierwszego wyniku — inaczej indeks mógł wskazywać poza krótszą listę wyników.
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setSelectedIndex(0);
+  };
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -69,19 +76,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
       }, 50);
       setSelectedIndex(0);
     } else {
-      setQuery('');
+      changeQuery('');
     }
   }, [isOpen]);
 
-  // Blokada przewijania tła (z przywróceniem poprzedniej wartości, np. blokady koszyka)
-  useEffect(() => {
-    if (!isOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [isOpen]);
+  // Blokada przewijania tła — wspólna dla wszystkich warstw (zob. lib/layerStack)
+  const isTopLayer = useLayer(isOpen);
 
   // Filtrowanie produktów na żywo z tolerancją literówek (Fuzzy Search)
   const deferredQuery = useDeferredValue(query);
@@ -90,6 +90,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
   }, [products, deferredQuery]);
 
   const filteredProducts = searchResult.results;
+  // Wyniki mogą się zmienić także bez zmiany zapytania (np. doczytany katalog), więc
+  // czytamy indeks zawsze przycięty do długości listy.
+  const activeIndex = filteredProducts.length ? Math.min(selectedIndex, filteredProducts.length - 1) : -1;
   const suggestedCorrection = searchResult.suggestedCorrection;
   const hasFuzzyMatch = searchResult.hasFuzzyMatch;
 
@@ -97,14 +100,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
   useEffect(() => {
     if (!isOpen) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || !isTopLayer()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       onClose();
     };
     window.addEventListener('keydown', handleEscape, true);
     return () => window.removeEventListener('keydown', handleEscape, true);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isTopLayer]);
 
   // Obsługa nawigacji klawiaturą (góra / dół / enter) — tylko gdy fokus jest w polu wyszukiwania
   useEffect(() => {
@@ -115,17 +118,17 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (filteredProducts.length > 0) {
-          setSelectedIndex((prev) => (prev + 1) % filteredProducts.length);
+          setSelectedIndex((activeIndex + 1) % filteredProducts.length);
         }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         if (filteredProducts.length > 0) {
-          setSelectedIndex((prev) => (prev - 1 + filteredProducts.length) % filteredProducts.length);
+          setSelectedIndex((activeIndex - 1 + filteredProducts.length) % filteredProducts.length);
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (filteredProducts.length > 0 && filteredProducts[selectedIndex]) {
-          handleSelectProduct(filteredProducts[selectedIndex].id);
+        if (activeIndex >= 0) {
+          handleSelectProduct(filteredProducts[activeIndex].id);
         } else if (query.trim()) {
           handleViewAll();
         }
@@ -134,13 +137,13 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, filteredProducts, selectedIndex, query]);
+  }, [isOpen, filteredProducts, activeIndex, query]);
 
   // Scroll do wybranego elementu na klawiaturze
   useEffect(() => {
-    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-index="${selectedIndex}"]`);
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`);
     activeEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [selectedIndex]);
+  }, [activeIndex]);
 
   const handleSelectProduct = (productId: string) => {
     onClose();
@@ -208,11 +211,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
               type="text"
               aria-label="Szukaj produktów"
               aria-controls="search-results-listbox"
-              aria-activedescendant={query.trim() && filteredProducts.length > 0 ? `search-option-${selectedIndex}` : undefined}
+              aria-activedescendant={query.trim() && activeIndex >= 0 ? `search-option-${activeIndex}` : undefined}
               value={query}
               onChange={(e) => {
-                setQuery(e.target.value);
-                setSelectedIndex(0);
+                changeQuery(e.target.value);
               }}
               placeholder="Szukaj produktów, np. bluza, polo, plecak..."
               className="w-full text-base sm:text-lg font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none bg-transparent"
@@ -220,7 +222,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
             {query && (
               <button
                 onClick={() => {
-                  setQuery('');
+                  changeQuery('');
                   inputRef.current?.focus();
                 }}
                 className="w-7 h-7 rounded-full bg-[#EFECE4] hover:bg-[#E3DDD2] text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer"
@@ -265,7 +267,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                       <button
                         key={tag}
                         onClick={() => {
-                          setQuery(tag);
+                          changeQuery(tag);
                           inputRef.current?.focus();
                         }}
                         className="px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-white hover:bg-purple-50 text-slate-700 hover:text-purple-700 border border-[#DDD8CD] hover:border-purple-300 transition-all hover:scale-105 active:scale-95 shadow-2xs cursor-pointer flex items-center space-x-1.5"
@@ -327,7 +329,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                 <div className="pt-2">
                   <button
                     onClick={() => {
-                      setQuery('');
+                      changeQuery('');
                       inputRef.current?.focus();
                     }}
                     className="text-xs font-bold text-purple-700 hover:underline cursor-pointer"
@@ -350,7 +352,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
                           <button
                             type="button"
                             onClick={() => {
-                              setQuery(suggestedCorrection);
+                              changeQuery(suggestedCorrection);
                               inputRef.current?.focus();
                             }}
                             className="font-black text-purple-700 underline hover:text-purple-900 cursor-pointer text-xs"
@@ -376,7 +378,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose }) => 
 
                   <div id="search-results-listbox" role="listbox" aria-label="Wyniki wyszukiwania" className="space-y-2">
                   {filteredProducts.map((item, idx) => {
-                    const isSelected = idx === selectedIndex;
+                    const isSelected = idx === activeIndex;
                     return (
                       <div
                         key={item.id}

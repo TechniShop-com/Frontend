@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { useLayer } from '../hooks/useLayer';
+import { cartLineKey } from '../lib/cartLines';
 import { PromoCodeBox } from './PromoCodeBox';
 import { UnavailableCartNotice } from './UnavailableCartNotice';
 import {
@@ -34,17 +36,20 @@ export const CartDrawer: React.FC = () => {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
+  // Blokada przewijania strony + informacja, czy szuflada leży na wierzchu
+  const isTopLayer = useLayer(isCartDrawerOpen);
+
   // Close on Escape key (only when no layer above already handled it)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || !isTopLayer()) return;
       if (e.key === 'Escape' && isCartDrawerOpen) {
         closeCartDrawer();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCartDrawerOpen, closeCartDrawer]);
+  }, [isCartDrawerOpen, closeCartDrawer, isTopLayer]);
 
   // Focus management: focus close button on open, trap Tab, restore focus on close
   useEffect(() => {
@@ -53,7 +58,7 @@ export const CartDrawer: React.FC = () => {
     closeButtonRef.current?.focus();
 
     const handleTab = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !panelRef.current) return;
+      if (event.key !== 'Tab' || !panelRef.current || !isTopLayer()) return;
       const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
       )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
@@ -74,17 +79,7 @@ export const CartDrawer: React.FC = () => {
       document.removeEventListener('keydown', handleTab);
       previouslyFocused?.focus();
     };
-  }, [isCartDrawerOpen]);
-
-  // Lock body scroll when drawer is open
-  useEffect(() => {
-    if (!isCartDrawerOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [isCartDrawerOpen]);
+  }, [isCartDrawerOpen, isTopLayer]);
 
   if (!isCartDrawerOpen) return null;
 
@@ -187,8 +182,8 @@ export const CartDrawer: React.FC = () => {
                 </button>
               </div>
             ) : (
-              cart.map((item, index) => (
-                <div key={index} className="py-3.5 first:pt-0 last:pb-0 flex items-center space-x-3.5">
+              cart.map((item) => (
+                <div key={cartLineKey(item)} className="py-3.5 first:pt-0 last:pb-0 flex items-center space-x-3.5">
                   <img
                     src={item.product.imageUrl}
                     alt={item.product.title}
@@ -212,7 +207,7 @@ export const CartDrawer: React.FC = () => {
                     <div className="flex items-center justify-between mt-2">
                       <div className="flex items-center border border-[#DDD8CD] rounded-lg bg-white">
                         <button
-                          onClick={() => updateQuantity(index, -1)}
+                          onClick={() => updateQuantity(cartLineKey(item), -1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zmniejsz ilość"
                           aria-label={`Zmniejsz ilość: ${item.product.title}`}
@@ -223,7 +218,7 @@ export const CartDrawer: React.FC = () => {
                           {item.quantity}
                         </span>
                         <button
-                          onClick={() => updateQuantity(index, 1)}
+                          onClick={() => updateQuantity(cartLineKey(item), 1)}
                           className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-purple-600 font-bold text-xs"
                           title="Zwiększ ilość"
                           aria-label={`Zwiększ ilość: ${item.product.title}`}
@@ -233,7 +228,7 @@ export const CartDrawer: React.FC = () => {
                       </div>
 
                       <button
-                        onClick={() => removeFromCart(index)}
+                        onClick={() => removeFromCart(cartLineKey(item))}
                         className="text-slate-400 hover:text-red-500 p-1 transition-colors cursor-pointer"
                         title="Usuń pozycję"
                         aria-label={`Usuń pozycję: ${item.product.title}`}

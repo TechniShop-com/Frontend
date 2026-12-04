@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useCart } from '../context/CartContext';
+import { errorMessage, useRequest } from '../hooks/useRequest';
 import {
   Tag,
   Check,
   X,
   Loader2,
-  CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
 
@@ -16,38 +16,28 @@ interface PromoCodeBoxProps {
 export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) => {
   const { coupon, isCouponVerified, isCouponApplicable, applyCoupon, removeCoupon, discountAmount } = useCart();
   const [inputCode, setInputCode] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isOpen, setIsOpen] = useState(Boolean(coupon));
 
-  const handleApply = async () => {
-    const code = inputCode.trim().toUpperCase();
-    if (!code) {
-      setFeedback({ type: 'error', text: 'Wpisz kod rabatowy' });
-      return;
-    }
-
-    setIsLoading(true);
-    setFeedback(null);
-
-    try {
+  // Jedno żądanie naraz: Enter i przycisk w stanie `pending` są ignorowane, więc literówka
+  // nie zużywa kilku prób z limitu serwera, a starsza odpowiedź nie nadpisze nowszej.
+  const request = useRequest(
+    async (code: string) => {
+      if (!code) throw new Error('Wpisz kod rabatowy');
       const res = await applyCoupon(code);
-      if (res.success) {
-        setFeedback({ type: 'success', text: res.message });
-        setInputCode('');
-      } else {
-        setFeedback({ type: 'error', text: res.message });
-      }
-    } catch {
-      setFeedback({ type: 'error', text: 'Wystąpił nieoczekiwany błąd walidacji' });
-    } finally {
-      setIsLoading(false);
-    }
+      if (!res.success) throw new Error(res.message);
+      return res;
+    },
+    (error) => errorMessage(error, 'Wystąpił nieoczekiwany błąd walidacji')
+  );
+
+  const handleApply = async () => {
+    const result = await request.run(inputCode.trim().toUpperCase());
+    if (result?.status === 'success') setInputCode('');
   };
 
   const handleRemove = () => {
     removeCoupon();
-    setFeedback(null);
+    request.reset();
     setInputCode('');
   };
 
@@ -146,14 +136,17 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
               <input
                 type="text"
                 value={inputCode}
+                readOnly={request.isPending}
+                aria-busy={request.isPending}
+                aria-invalid={request.state.status === 'error'}
                 onChange={(e) => {
                   setInputCode(e.target.value.toUpperCase());
-                  setFeedback(null);
+                  if (request.state.status === 'error') request.reset();
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleApply();
+                    void handleApply();
                   }
                 }}
                 placeholder="np. TECHNI20"
@@ -162,11 +155,11 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
             </div>
             <button
               type="button"
-              onClick={() => handleApply()}
-              disabled={isLoading || !inputCode.trim()}
+              onClick={() => void handleApply()}
+              disabled={request.isPending || !inputCode.trim()}
               className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-purple-300 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
             >
-              {isLoading ? (
+              {request.isPending ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <span>Zastosuj</span>
@@ -174,21 +167,14 @@ export const PromoCodeBox: React.FC<PromoCodeBoxProps> = ({ compact = false }) =
             </button>
           </div>
 
-          {/* Feedback Message */}
-          {feedback && (
+          {/* Sukces widać jako panel aktywnego kodu powyżej; tu tylko błąd. */}
+          {request.state.status === 'error' && (
             <div
-              className={`p-2 rounded-xl text-[11px] font-medium flex items-center gap-1.5 animate-in fade-in ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-rose-50 text-rose-800 border border-rose-200'
-              }`}
+              role="alert"
+              className="p-2 rounded-xl text-[11px] font-medium flex items-center gap-1.5 animate-in fade-in bg-rose-50 text-rose-800 border border-rose-200"
             >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-              )}
-              <span>{feedback.text}</span>
+              <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span>{request.state.message}</span>
             </div>
           )}
         </div>

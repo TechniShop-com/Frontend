@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { cartLineKey } from '../lib/cartLines';
 import { PromoCodeBox } from '../components/PromoCodeBox';
 import { UnavailableCartNotice } from '../components/UnavailableCartNotice';
 import {
@@ -113,8 +114,8 @@ export const CartPage: React.FC = () => {
 
             {/* Items List */}
             <div className="bg-white border border-[#E7E2D8] rounded-3xl p-6 sm:p-7 space-y-4 shadow-xs divide-y divide-[#EAE4D9]">
-              {cart.map((item, index) => (
-                <div key={index} className="pt-4 first:pt-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
+              {cart.map((item) => (
+                <div key={cartLineKey(item)} className="pt-4 first:pt-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
                   <div className="flex items-center space-x-4">
                     <img
                       src={item.product.imageUrl}
@@ -152,7 +153,7 @@ export const CartPage: React.FC = () => {
 
                     <div className="flex items-center border border-[#DDD8CD] rounded-xl bg-[#FAF8F5] p-0.5">
                       <button
-                        onClick={() => updateQuantity(index, -1)}
+                        onClick={() => updateQuantity(cartLineKey(item), -1)}
                         aria-label={`Zmniejsz ilość: ${item.product.title}`}
                         className="w-7 h-7 rounded-lg bg-white border border-[#DDD8CD] text-purple-700 font-bold flex items-center justify-center hover:bg-purple-50 transition-colors"
                       >
@@ -162,7 +163,7 @@ export const CartPage: React.FC = () => {
                         {item.quantity}
                       </span>
                       <button
-                        onClick={() => updateQuantity(index, 1)}
+                        onClick={() => updateQuantity(cartLineKey(item), 1)}
                         aria-label={`Zwiększ ilość: ${item.product.title}`}
                         className="w-7 h-7 rounded-lg bg-white border border-[#DDD8CD] text-purple-700 font-bold flex items-center justify-center hover:bg-purple-50 transition-colors"
                       >
@@ -171,7 +172,7 @@ export const CartPage: React.FC = () => {
                     </div>
 
                     <button
-                      onClick={() => removeFromCart(index)}
+                      onClick={() => removeFromCart(cartLineKey(item))}
                       className="text-slate-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
                       title="Usuń pozycję z koszyka"
                       aria-label={`Usuń pozycję z koszyka: ${item.product.title}`}

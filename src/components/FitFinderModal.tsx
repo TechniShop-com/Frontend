@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Product } from '../types';
+import { useLayer } from '../hooks/useLayer';
 
 export type BodyBuild = 'SLIM' | 'REGULAR' | 'ATHLETIC';
 export type FitPreference = 'TIGHT' | 'REGULAR' | 'OVERSIZE';
@@ -247,14 +248,21 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       const currentSaved = loadSavedFitProfile();
+      const nextHeight = currentSaved?.height ?? height;
+      const nextWeight = currentSaved?.weight ?? weight;
       if (currentSaved) {
         setHeight(currentSaved.height);
         setWeight(currentSaved.weight);
         setBuild(currentSaved.build);
         setPreference(currentSaved.preference);
       }
+      // Pola tekstowe zawsze odpowiadają liczbom, z których liczony jest rozmiar — także gdy
+      // poprzednio modal zamknięto (Esc / tło) z niedokończonym, nieprzyjętym wpisem.
+      setHeightText(String(nextHeight));
+      setWeightText(String(nextWeight));
       setStep('form');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   const garmentCategory = useMemo(() => detectGarmentCategory(productTitle), [productTitle]);
@@ -272,14 +280,16 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
     [height, weight, build, preference, availableSizes, garmentCategory]
   );
 
+  const isTopLayer = useLayer(isOpen && hasValidSizes);
+
   useEffect(() => {
     if (!isOpen || !hasValidSizes) return;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     closeButtonRef.current?.focus();
 
     const handleKey = (event: KeyboardEvent) => {
+      // Gdy nad FitFinderem otwarto inną warstwę (np. wyszukiwarkę), klawisze należą do niej.
+      if (!isTopLayer()) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -306,10 +316,9 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
     document.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('keydown', handleKey);
-      document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus();
     };
-  }, [isOpen, hasValidSizes]);
+  }, [isOpen, hasValidSizes, isTopLayer]);
 
   if (!isOpen) return null;
 
@@ -344,11 +353,8 @@ export const FitFinderModal: React.FC<FitFinderModalProps> = ({
     onClose();
   };
 
+  // „Zmień wymiary” wraca do formularza z dotychczasowymi danymi, zamiast je kasować.
   const handleReset = () => {
-    setHeight(176);
-    setWeight(70);
-    setBuild('REGULAR');
-    setPreference('REGULAR');
     setStep('form');
   };
 

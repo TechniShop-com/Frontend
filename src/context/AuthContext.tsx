@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { User } from '../types';
 import { loginUserApi, registerUserApi, updateUserProfileApi, googleAuthApi, profileFromRow } from '../services/api';
 import { supabase } from '../lib/supabase';
@@ -23,11 +23,6 @@ interface AuthContextType {
     nonce?: string;
   }) => Promise<AuthResult>;
   logout: () => void;
-  isAuthModalOpen: boolean;
-  authMode: 'login' | 'register';
-  openAuthModal: (mode?: 'login' | 'register') => void;
-  closeAuthModal: () => void;
-  setAuthMode: (mode: 'login' | 'register') => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -40,25 +35,52 @@ const errorMessage = (err: unknown): string | undefined =>
       ? String((err as { message: unknown }).message)
       : undefined;
 
+const sameUser = (a: User | null, b: User | null) =>
+  a === b ||
+  (!!a && !!b && a.id === b.id && a.name === b.name && a.email === b.email && a.avatarUrl === b.avatarUrl && a.role === b.role);
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUserState] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const userRef = useRef<User | null>(null);
+
+  // Każdy zapis użytkownika (logowanie, wylogowanie, zapis profilu, zdarzenie Supabase)
+  // dostaje nową wersję; odpowiedź `loadProfile` rozpoczęta przed nim jest odrzucana.
+  // Dzięki temu np. wolne wczytanie profilu nie „zaloguje” ponownie kogoś, kto właśnie
+  // się wylogował, ani nie przywróci starego imienia po zapisaniu ustawień.
+  const versionRef = useRef(0);
+  const commitUser = useCallback((next: User | null) => {
+    versionRef.current += 1;
+    // Ten sam profil = ten sam obiekt, więc formularze zależne od `user` nie są resetowane
+    // przy każdym zdarzeniu Supabase (np. SIGNED_IN po powrocie do karty).
+    const value = sameUser(userRef.current, next) ? userRef.current : next;
+    userRef.current = value;
+    setUserState(value);
+    // Rozstrzygnięty stan użytkownika kończy początkowe ładowanie — także wtedy, gdy
+    // wczytanie sesji zostało wyprzedzone przez logowanie i jego wynik odrzucono.
+    setIsAuthLoading(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    let requestVersion = 0;
     const loadProfile = async (authUser: { id: string; email?: string } | null) => {
-      const version = ++requestVersion;
+      const version = ++versionRef.current;
+      const isCurrent = () => active && version === versionRef.current;
       if (!authUser) {
-        setUser(null);
+        commitUser(null);
         setIsAuthLoading(false);
         return;
       }
       try {
         const { data, error } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
-        if (!active || version !== requestVersion) return;
-        if (error || !data || data.is_deleted) {
-          setUser(null);
+        if (!isCurrent()) return;
+        if (error) {
+          // Błąd przejściowy (np. sieć przy odświeżeniu sesji) nie wylogowuje tego samego użytkownika.
+          if (userRef.current?.id !== authUser.id) commitUser(null);
+          return;
+        }
+        if (!data || data.is_deleted) {
+          commitUser(null);
           return;
         }
         let row = data;
@@ -70,15 +92,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .eq('id', authUser.id)
             .select()
             .maybeSingle();
-          if (!active || version !== requestVersion) return;
+          if (!isCurrent()) return;
           if (!syncError && updated) row = updated;
           else row = { ...data, email: authUser.email };
         }
-        setUser(profileFromRow(row));
+        commitUser(profileFromRow(row));
       } catch {
-        if (active && version === requestVersion) setUser(null);
+        if (isCurrent() && userRef.current?.id !== authUser.id) commitUser(null);
       } finally {
-        if (active && version === requestVersion) setIsAuthLoading(false);
+        if (isCurrent()) setIsAuthLoading(false);
       }
     };
 
@@ -90,10 +112,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, []);
-
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  }, [commitUser]);
 
   // Usunięcie nieużywanych, starych danych profilu z localStorage
   useEffect(() => {
@@ -112,15 +131,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const result = await loginUserApi(email, password);
       if (result && result.user) {
-        setUser(result.user);
-        setIsAuthModalOpen(false);
+        commitUser(result.user);
         return { success: true };
       }
       return { success: false, message: 'Nieprawidłowe dane logowania' };
     } catch (err: unknown) {
       return { success: false, message: errorMessage(err) || 'Nieprawidłowy adres email lub hasło.' };
     }
-  }, []);
+  }, [commitUser]);
 
   const register = useCallback(async (name: string, email: string, password: string): Promise<RegisterResult> => {
     if (!name || !email || !password) {
@@ -136,8 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: true, message: result.message, requiresEmailConfirmation: true };
       }
       if (result && result.user) {
-        setUser(result.user);
-        setIsAuthModalOpen(false);
+        commitUser(result.user);
         return { success: true };
       }
       return { success: false, message: 'Nie udało się zarejestrować konta' };
@@ -148,7 +165,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: errorMessage(err) || 'Nie udało się utworzyć konta.',
       };
     }
-  }, []);
+  }, [commitUser]);
 
   const updateProfile = useCallback(async (data: {
     name?: string;
@@ -166,7 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const result = await updateUserProfileApi(user.id, data);
       if (result && result.user) {
-        setUser(result.user);
+        commitUser(result.user);
         return { success: true, message: result.message || 'Profil został pomyślnie zaktualizowany' };
       }
       return { success: false, message: 'Nie udało się zaktualizować profilu' };
@@ -177,7 +194,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: errorMessage(err) || 'Niestety nie udało się zapisać zmian, spróbuj jeszcze raz',
       };
     }
-  }, [user]);
+  }, [user, commitUser]);
 
   const loginWithGoogle = useCallback(async (): Promise<AuthResult> => {
     try {
@@ -193,18 +210,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(() => {
+    commitUser(null);
     void supabase.auth.signOut();
-    setUser(null);
-  }, []);
-
-  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
-    setAuthMode(mode);
-    setIsAuthModalOpen(true);
-  }, []);
-
-  const closeAuthModal = useCallback(() => {
-    setIsAuthModalOpen(false);
-  }, []);
+  }, [commitUser]);
 
   const value = useMemo<AuthContextType>(
     () => ({
@@ -216,13 +224,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loginWithGoogle,
       updateProfile,
       logout,
-      isAuthModalOpen,
-      authMode,
-      openAuthModal,
-      closeAuthModal,
-      setAuthMode,
     }),
-    [user, isAuthLoading, login, register, loginWithGoogle, updateProfile, logout, isAuthModalOpen, authMode, openAuthModal, closeAuthModal]
+    [user, isAuthLoading, login, register, loginWithGoogle, updateProfile, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

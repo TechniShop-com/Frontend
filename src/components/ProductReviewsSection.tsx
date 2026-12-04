@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { ProductReview, ReviewStats } from '../types';
-import { getProductReviewsApi, addProductReviewApi, likeReviewApi } from '../services/api';
+import { useNotice } from '../hooks/useNotice';
+import { getProductReviewsApi, addProductReviewApi, likeReviewApi, getLikedReviewIds } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
   Star,
@@ -47,15 +48,25 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
   const [comment, setComment] = useState('');
   const [isStudent, setIsStudent] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  // Komunikat sukcesu znika sam (z jednym licznikiem); otwarcie/zamknięcie formularza
+  // czyści oba komunikaty, więc błąd z poprzedniej próby nie wraca, a sukces i błąd
+  // nie są widoczne jednocześnie.
+  const [successMessage, showSuccess, clearSuccess] = useNotice(4000);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const setFormOpen = (open: boolean) => {
+    setIsFormOpen(open);
+    setErrorMessage(null);
+    if (open) clearSuccess();
+  };
 
   // Filtrowanie i sortowanie
   const [filterStar, setFilterStar] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<'newest' | 'highest' | 'helpful'>('newest');
 
   // Przechowywanie polubionych opinii w sesji
-  const [likedReviews, setLikedReviews] = useState<{ [id: string]: boolean }>({});
+  const [likedReviews, setLikedReviews] = useState<{ [id: string]: boolean }>(() =>
+    Object.fromEntries(Array.from(getLikedReviewIds(), (id) => [id, true]))
+  );
 
   // Załaduj opinie przy zmianie produktu
   useEffect(() => {
@@ -112,11 +123,9 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
 
       setReviews((prev) => [res.review, ...prev]);
       setStats(res.stats);
-      setSuccessMessage('Dziękujemy! Twoja opinia została dodana i jest widoczna.');
       setComment('');
-      setIsFormOpen(false);
-
-      setTimeout(() => setSuccessMessage(null), 4000);
+      setFormOpen(false);
+      showSuccess('Dziękujemy! Twoja opinia została dodana i jest widoczna.');
     } catch (err: any) {
       setErrorMessage(err.message || 'Nie udało się dodać opinii.');
     } finally {
@@ -171,7 +180,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             <span>{successMessage}</span>
           </div>
           <button
-            onClick={() => setSuccessMessage(null)}
+            onClick={() => clearSuccess()}
             aria-label="Zamknij komunikat"
             className="text-emerald-600 hover:text-emerald-800"
           >
@@ -258,7 +267,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
         <div className="md:col-span-3 flex flex-col items-center md:items-end justify-center">
           <button
             type="button"
-            onClick={() => setIsFormOpen(!isFormOpen)}
+            onClick={() => setFormOpen(!isFormOpen)}
             className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-extrabold text-xs shadow-sm flex items-center justify-center space-x-2 transition-all cursor-pointer group"
           >
             <MessageSquarePlus className="w-4 h-4 group-hover:scale-110 transition-transform" />
@@ -292,7 +301,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setIsFormOpen(false)}
+              onClick={() => setFormOpen(false)}
               aria-label="Zamknij formularz opinii"
               className="text-slate-400 hover:text-slate-600 p-1"
             >
@@ -397,7 +406,7 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
           <div className="flex items-center justify-end space-x-2.5 pt-2">
             <button
               type="button"
-              onClick={() => setIsFormOpen(false)}
+              onClick={() => setFormOpen(false)}
               className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
             >
               Anuluj

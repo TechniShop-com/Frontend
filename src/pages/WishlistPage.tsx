@@ -56,6 +56,11 @@ export const WishlistPage: React.FC = () => {
     return { items: found, missingIds: missing };
   }, [products, ids]);
 
+  // Potwierdzenie czyszczenia ma sens tylko, gdy jest co czyścić.
+  useEffect(() => {
+    if (items.length === 0) setConfirmClear(false);
+  }, [items.length]);
+
   const total = items.reduce((sum, p) => sum + p.price, 0);
   const availableCount = items.filter((p) => p.stock != null && p.stock > 0).length;
 
@@ -147,7 +152,7 @@ export const WishlistPage: React.FC = () => {
           <Loader2 className="w-8 h-8 animate-spin text-purple-600" aria-hidden="true" />
           <span className="ml-3 font-bold text-sm text-slate-600">Ładowanie ulubionych...</span>
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && missingIds.length > 0 ? null : items.length === 0 ? (
         <div className="bg-white rounded-3xl border border-[#EBE6DD] p-12 text-center space-y-4 shadow-xs">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center">
             <Heart className="w-7 h-7 text-rose-400" aria-hidden="true" />

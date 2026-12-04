@@ -131,8 +131,10 @@ export const SettingsPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
-  // null = jeszcze nie sprawdzono; false = konto bez hasła (np. tylko Google).
-  const [hasPasswordLogin, setHasPasswordLogin] = useState<boolean | null>(null);
+  // Jak potwierdzić zmianę hasła: obecnym hasłem albo kodem z e-maila (konto tylko z Google).
+  // Dopóki metoda nie jest znana, formularza nie da się wysłać.
+  const [passwordMethod, setPasswordMethod] = useState<'checking' | 'password' | 'emailCode' | 'unknown'>('checking');
+  const [passwordMethodAttempt, setPasswordMethodAttempt] = useState(0);
   const [passwordCode, setPasswordCode] = useState('');
   const [isSendingCode, setIsSendingCode] = useState(false);
   const [isCodeSent, setIsCodeSent] = useState(false);
@@ -140,12 +142,13 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     if (activeTab !== 'security' || !isAuthenticated) return;
     let cancelled = false;
+    setPasswordMethod('checking');
     hasPasswordIdentityApi()
-      .then((result) => { if (!cancelled) setHasPasswordLogin(result); })
-      // W razie błędu zostaje wariant z obecnym hasłem (bezpieczniejszy domyślnie).
-      .catch(() => { if (!cancelled) setHasPasswordLogin(true); });
+      .then((result) => { if (!cancelled) setPasswordMethod(result ? 'password' : 'emailCode'); })
+      // Nie zgadujemy: konto bez hasła nie mogłoby podać „obecnego hasła”.
+      .catch(() => { if (!cancelled) setPasswordMethod('unknown'); });
     return () => { cancelled = true; };
-  }, [activeTab, isAuthenticated]);
+  }, [activeTab, isAuthenticated, passwordMethodAttempt]);
 
   // Formularz "Zaawansowane" (Preferencje)
   const [defaultLocker, setDefaultLocker] = useState(() => localStorage.getItem('techni_pref_locker') || '');
@@ -188,26 +191,51 @@ export const SettingsPage: React.FC = () => {
     };
   }, [isAvatarModalOpen]);
 
-  // Wypełnij formularz danymi aktualnego użytkownika
+  // Wypełnij formularz danymi aktualnego użytkownika. Formularz jest nadpisywany tylko
+  // wtedy, gdy nie ma niezapisanych zmian (albo zmienił się użytkownik) — odświeżenie
+  // sesji w tle nie kasuje tego, co ktoś właśnie wpisuje.
+  const loadedProfileRef = useRef<{ id: string; firstName: string; lastName: string; email: string; avatarUrl: string } | null>(null);
+  const formRef = useRef({ firstName, lastName, email, avatarUrl });
+  formRef.current = { firstName, lastName, email, avatarUrl };
   useEffect(() => {
-    if (user) {
-      const parts = (user.name || '').trim().split(' ');
-      setFirstName(parts[0] || '');
-      setLastName(parts.slice(1).join(' ') || '');
-      setEmail(user.email || '');
-      setAvatarUrl(user.avatarUrl || DEFAULT_AVATARS[0].url);
-    }
+    if (!user) return;
+    const parts = (user.name || '').trim().split(' ');
+    const next = {
+      id: user.id,
+      firstName: parts[0] || '',
+      lastName: parts.slice(1).join(' ') || '',
+      email: user.email || '',
+      avatarUrl: user.avatarUrl || DEFAULT_AVATARS[0].url,
+    };
+    const loaded = loadedProfileRef.current;
+    const form = formRef.current;
+    const isPristine =
+      !loaded ||
+      loaded.id !== user.id ||
+      (form.firstName === loaded.firstName &&
+        form.lastName === loaded.lastName &&
+        form.email === loaded.email &&
+        form.avatarUrl === loaded.avatarUrl);
+    loadedProfileRef.current = next;
+    if (!isPristine) return;
+    setFirstName(next.firstName);
+    setLastName(next.lastName);
+    setEmail(next.email);
+    setAvatarUrl(next.avatarUrl);
   }, [user]);
 
   // Pomocnicza funkcja do wyświetlania animowanego toasta od góry
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({
       show: true,
       type,
       message,
     });
-
-    setTimeout(() => {
+    // Nowy toast unieważnia licznik poprzedniego (inaczej znikałby po ułamku sekundy).
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
       setToast((prev) => ({ ...prev, show: false }));
     }, 4500);
   };
@@ -252,7 +280,8 @@ export const SettingsPage: React.FC = () => {
   const handleSavePassword = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
-    const usesEmailCode = hasPasswordLogin === false;
+    if (passwordMethod !== 'password' && passwordMethod !== 'emailCode') return;
+    const usesEmailCode = passwordMethod === 'emailCode';
     if (usesEmailCode && !passwordCode.trim()) {
       showToast('error', 'Wpisz kod weryfikacyjny wysłany na adres e-mail konta.');
       return;
@@ -646,8 +675,19 @@ export const SettingsPage: React.FC = () => {
           {activeTab === 'security' && (
             <div className="space-y-8 animate-in fade-in duration-300">
               <form onSubmit={handleSavePassword} className="space-y-6">
+                {passwordMethod === 'checking' && (
+                  <p role="status" className="text-sm text-slate-500">Sprawdzanie sposobu logowania…</p>
+                )}
+                {passwordMethod === 'unknown' && (
+                  <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                    Nie udało się sprawdzić, czy konto ma hasło.{' '}
+                    <button type="button" className="font-bold underline" onClick={() => setPasswordMethodAttempt((n) => n + 1)}>
+                      Spróbuj ponownie
+                    </button>
+                  </div>
+                )}
                 {/* Pole: Obecne hasło albo kod z e-maila (konta bez hasła) */}
-                {hasPasswordLogin === false ? (
+                {passwordMethod === 'emailCode' ? (
                   <div className="space-y-3 rounded-2xl border border-purple-200 bg-purple-50/60 p-4">
                     <p className="text-sm text-slate-700">
                       Logujesz się przez Google, więc to konto nie ma jeszcze hasła. Aby ustawić hasło, wyślij kod
@@ -776,7 +816,7 @@ export const SettingsPage: React.FC = () => {
                 <div className="pt-6 border-t border-[#E7E2D8] flex items-center justify-end">
                   <button
                     type="submit"
-                    disabled={isSavingPassword}
+                    disabled={isSavingPassword || (passwordMethod !== 'password' && passwordMethod !== 'emailCode')}
                     className="inline-flex items-center space-x-2 px-8 py-3 rounded-2xl bg-purple-600 hover:bg-purple-700 active:scale-95 text-white text-sm font-extrabold shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSavingPassword ? (
