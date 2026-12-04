@@ -28,6 +28,7 @@ Używaj wyłącznie publicznego klucza aplikacji, nigdy klucza `service_role`. P
 | `npm run build` | Kontrola typów (`tsc -b`) i build produkcyjny do `dist/` |
 | `npm run lint` | Kontrola typów bez generowania plików |
 | `npm run preview` | Podgląd zbudowanej aplikacji |
+| `npm test` | Testy jednostkowe (Vitest) |
 
 ## Struktura
 
@@ -53,10 +54,18 @@ Główne trasy: `/`, `/products`, `/product/:id`, `/cart`, `/checkout`, `/login`
 
 ## Testy
 
-Testy migracji panelu administratora działają lokalnie na PGlite i nie łączą się z hostowanym Supabase:
+Testy jednostkowe (Vitest) — m.in. reducery koszyka i kuponu, kolejka zapisów koszyka, stos modali, maszyna statusów zamówienia. Uruchamiane także w CI:
+
+```sh
+npm test
+```
+
+Testy migracji działają lokalnie na PGlite i nie łączą się z hostowanym Supabase:
 
 ```sh
 node supabase/tests/admin-panel.mjs
+node supabase/tests/server-checkout.mjs
+node supabase/tests/order-status.mjs
 ```
 
 Testy smoke (`tests/production_smoke.py`) wymagają zbudowanej aplikacji, prawdziwego katalogu Supabase oraz zmiennej `TECHNISHOP_URL`. Uruchamia je workflow `Production smoke tests` dla każdego PR-a i pushu na `main`. Szczegóły są w [docs/release-checks.md](docs/release-checks.md).
