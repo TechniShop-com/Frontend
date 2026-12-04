@@ -57,6 +57,7 @@ Testy migracji panelu administratora działają lokalnie na PGlite i nie łącz�
 
 ```sh
 node supabase/tests/admin-panel.mjs
+node supabase/tests/deactivation-recovery.mjs
 ```
 
 Testy smoke (`tests/production_smoke.py`) wymagają zbudowanej aplikacji, prawdziwego katalogu Supabase oraz zmiennej `TECHNISHOP_URL`. Uruchamia je workflow `Production smoke tests` dla każdego PR-a i pushu na `main`. Szczegóły są w [docs/release-checks.md](docs/release-checks.md).

@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { User } from '../types';
-import { loginUserApi, registerUserApi, updateUserProfileApi, googleAuthApi, profileFromRow } from '../services/api';
+import {
+  loginUserApi,
+  registerUserApi,
+  updateUserProfileApi,
+  googleAuthApi,
+  profileFromRow,
+  getMyAccountStateApi,
+  closeUnusableSession,
+} from '../services/api';
 import { supabase } from '../lib/supabase';
 
 type AuthResult = { success: boolean; message?: string };
@@ -81,6 +89,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (!data || data.is_deleted) {
           commitUser(null);
+          // Sesja bez dostępnego profilu: konto dezaktywowane / przywracane albo sesja
+          // sprzed przywrócenia. Zamykamy ją, zamiast zostawiać „zalogowanego” w Auth.
+          // Stan 'none' to np. świeża rejestracja, której profil jeszcze się zapisuje.
+          const state = await getMyAccountStateApi();
+          if (isCurrent() && state && state !== 'none') await closeUnusableSession(state);
           return;
         }
         let row = data;

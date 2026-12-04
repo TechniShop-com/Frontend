@@ -346,6 +346,84 @@ export const registerUserApi = async (name: string, email: string, password: str
   return { message: 'Rejestracja zakończona sukcesem', user: profileFromRow(row) };
 };
 
+// ==========================================
+// STAN KONTA I DEZAKTYWACJA
+// ==========================================
+
+/** Stan konta zalogowanego użytkownika (RLS ukrywa profil dezaktywowanego konta przed nim samym). */
+export type AccountState = 'none' | 'active' | 'deactivating' | 'deactivated' | 'restoring';
+
+export const getMyAccountStateApi = async (): Promise<AccountState | null> => {
+  const { data, error } = await supabase.rpc('my_account_state');
+  if (error || typeof data !== 'string') return null;
+  return data as AccountState;
+};
+
+/**
+ * Wynik dezaktywacji:
+ * - completed   — konto zablokowane i potwierdzone;
+ * - pending     — dane są już zablokowane, blokada logowania zostanie dokończona
+ *                 (ponowne wywołanie albo skrypt operatora ją kończy);
+ * - not_started — nic nie zmieniono, konto jest aktywne.
+ */
+export type DeactivationResult =
+  | { status: 'completed' }
+  | { status: 'pending' }
+  | { status: 'not_started'; reason?: string };
+
+const invokeDeactivation = async (): Promise<DeactivationResult> => {
+  const { data, error } = await supabase.functions.invoke('deactivate-account');
+  if (!error && (data?.status === 'completed' || data?.status === 'pending')) return { status: data.status };
+  // Błąd sieci lub odpowiedź inna niż oczekiwana nie mówi, czy coś się zmieniło —
+  // rozstrzyga stan konta w bazie.
+  const state = await getMyAccountStateApi();
+  if (state === 'deactivated') return { status: 'completed' };
+  if (state === 'deactivating') return { status: 'pending' };
+  let reason: string | undefined;
+  try {
+    const body = await (error as { context?: Response } | null)?.context?.json?.();
+    reason = typeof body?.reason === 'string' ? body.reason : undefined;
+  } catch {}
+  return { status: 'not_started', reason };
+};
+
+export const deactivateAccountApi = async (): Promise<DeactivationResult> => {
+  const first = await invokeDeactivation();
+  if (first.status !== 'pending') return first;
+  // Kroki są idempotentne — jedna ponowna próba zwykle wystarcza przy chwilowej awarii Auth.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  try {
+    return await invokeDeactivation();
+  } catch {
+    return first;
+  }
+};
+
+export class AccountUnavailableError extends Error {}
+
+const accountUnavailableMessage = (state: AccountState | null) =>
+  state === 'restoring'
+    ? 'To konto jest właśnie przywracane przez obsługę sklepu. Spróbuj ponownie później.'
+    : state === 'deactivating' || state === 'deactivated'
+    ? 'To konto zostało dezaktywowane. Jeśli chcesz je przywrócić, skontaktuj się z obsługą sklepu.'
+    : 'Nie udało się wczytać profilu tego konta. Spróbuj ponownie lub skontaktuj się z obsługą sklepu.';
+
+/**
+ * Sesja Supabase bez dostępnego profilu (konto dezaktywowane, przywracane albo sesja
+ * sprzed przywrócenia) — zamykamy ją lokalnie, żeby aplikacja nie utknęła w stanie
+ * „zalogowany w Auth, wylogowany w sklepie”. Rozpoczętą dezaktywację dokańczamy.
+ */
+export const closeUnusableSession = async (knownState?: AccountState | null): Promise<AccountState | null> => {
+  const state = knownState !== undefined ? knownState : await getMyAccountStateApi();
+  if (state === 'deactivating') {
+    try {
+      await supabase.functions.invoke('deactivate-account');
+    } catch {}
+  }
+  await supabase.auth.signOut({ scope: 'local' });
+  return state;
+};
+
 export const loginUserApi = async (email: string, password: string) => {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
@@ -353,8 +431,11 @@ export const loginUserApi = async (email: string, password: string) => {
     .from('profiles')
     .select('*')
     .eq('id', data.user.id)
-    .single();
-  if (profileError) throw profileError;
+    .maybeSingle();
+  if (profileError || !profile) {
+    const state = await closeUnusableSession();
+    throw new AccountUnavailableError(accountUnavailableMessage(state));
+  }
   return { message: 'Logowanie udane', user: profileFromRow(profile) };
 };
 

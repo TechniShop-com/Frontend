@@ -2,8 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
-import { supabase } from '../lib/supabase';
-import { hasPasswordIdentityApi, sendPasswordCodeApi } from '../services/api';
+import { hasPasswordIdentityApi, sendPasswordCodeApi, deactivateAccountApi, type DeactivationResult } from '../services/api';
 import {
   User,
   Shield,
@@ -962,16 +961,35 @@ export const SettingsPage: React.FC = () => {
                       disabled={isDeletingAccount}
                       onClick={async () => {
                         if (!window.confirm('Czy na pewno chcesz dezaktywować konto? Historia zamówień zostanie zachowana.')) return;
+                        if (isDeletingAccount) return;
                         setIsDeletingAccount(true);
+                        let result: DeactivationResult;
                         try {
-                          const { data, error } = await supabase.functions.invoke('deactivate-account');
-                          if (error) throw error;
-                          if (data?.status !== 'completed') throw new Error('Deactivation not confirmed');
-                          logout();
-                          navigate('/login');
+                          result = await deactivateAccountApi();
                         } catch {
-                          showToast('error', 'Nie udało się potwierdzić dezaktywacji. Konto mogło zostać zablokowane — skontaktuj się z obsługą.');
-                        } finally { setIsDeletingAccount(false); }
+                          result = { status: 'not_started' };
+                        }
+                        setIsDeletingAccount(false);
+                        if (result.status === 'not_started') {
+                          showToast(
+                            'error',
+                            result.reason === 'restoration_in_progress'
+                              ? 'Konto jest właśnie przywracane przez obsługę — dezaktywacja nie jest teraz możliwa.'
+                              : 'Nie udało się dezaktywować konta. Konto pozostaje aktywne — spróbuj ponownie.'
+                          );
+                          return;
+                        }
+                        // completed lub pending: dane konta są już zablokowane, więc wylogowujemy.
+                        logout();
+                        navigate('/login', {
+                          replace: true,
+                          state: {
+                            info:
+                              result.status === 'completed'
+                                ? 'Konto zostało dezaktywowane. Historia zamówień została zachowana.'
+                                : 'Konto zostało dezaktywowane — jego dane są już zablokowane. Ostatni krok (blokada logowania) dokończy się przy kolejnej próbie logowania albo zrobi to obsługa sklepu.',
+                          },
+                        });
                       }}
                       className="px-4 py-2 rounded-xl text-xs font-bold text-red-600 border border-red-200 hover:bg-red-50 hover:border-red-300 transition-colors shrink-0"
                     >
