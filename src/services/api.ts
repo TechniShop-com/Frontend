@@ -778,13 +778,30 @@ export const addProductReviewApi = async (
   };
 };
 
+// Głos „pomocna” można oddać raz na opinię (pamiętane w przeglądarce, także po
+// przełączeniu zakładek, które odmontowuje sekcję opinii).
+const LIKED_REVIEWS_KEY = 'technishop_liked_reviews';
+
+export function getLikedReviewIds(): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LIKED_REVIEWS_KEY) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export const likeReviewApi = async (reviewId: string): Promise<number> => {
   const allLocal = getLocalStoredReviews();
   const rev = allLocal.find((r) => r.id === reviewId);
-  if (rev) {
-    rev.helpfulCount += 1;
-    saveLocalReviews(allLocal);
-    return rev.helpfulCount;
-  }
-  return 1;
+  if (!rev) return 0;
+  const liked = getLikedReviewIds();
+  if (liked.has(reviewId)) return rev.helpfulCount;
+  liked.add(reviewId);
+  try {
+    localStorage.setItem(LIKED_REVIEWS_KEY, JSON.stringify(Array.from(liked)));
+  } catch {}
+  rev.helpfulCount += 1;
+  saveLocalReviews(allLocal);
+  return rev.helpfulCount;
 };

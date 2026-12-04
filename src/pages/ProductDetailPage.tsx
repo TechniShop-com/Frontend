@@ -7,6 +7,9 @@ import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useReviewSummaries } from '../hooks/useReviewSummaries';
 import { pluralPl } from '../utils/plural';
+import { normalizeVariant, type Variant } from '../lib/variant';
+import { useNotice } from '../hooks/useNotice';
+import { NoticeToast } from '../components/NoticeToast';
 import { ProductReviewsSection } from '../components/ProductReviewsSection';
 import { getProduct3DConfig } from '../config/model3dConfig';
 import {
@@ -61,15 +64,19 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
   const { isWishlisted, toggleWishlist } = useWishlist();
   const wishlisted = isWishlisted(product.id);
   const rating = useReviewSummaries().get(product.id);
-  const [selectedColor, setSelectedColor] = useState<string>(product.colors[0] || 'Domyślny');
-  const [selectedSize, setSelectedSize] = useState<string>(() => {
+  // Wybrany wariant zawsze należy do list produktu (normalizeVariant), także gdy kolor
+  // przychodzi z podglądu 3D, a rozmiar z FitFindera.
+  const [variant, setVariant] = useState<Variant>(() => {
     const saved = loadSavedFitProfile();
-    return saved && supportsFitFinder(product) && product.sizes.includes(saved.recommendedSize)
-      ? saved.recommendedSize : product.sizes[0] || 'M';
+    return normalizeVariant(product, { size: saved && supportsFitFinder(product) ? saved.recommendedSize : undefined });
   });
+  const selectedColor = variant.color;
+  const selectedSize = variant.size;
+  const setSelectedColor = (color: string) => setVariant((v) => normalizeVariant(product, { ...v, color }));
+  const setSelectedSize = (size: string) => setVariant((v) => normalizeVariant(product, { ...v, size }));
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'opis' | 'parametry' | 'rozmiary' | 'dostawa' | 'opinie'>('opis');
-  const [addedNotice, setAddedNotice] = useState(false);
+  const [notice, showNotice] = useNotice();
   const [isFitFinderOpen, setIsFitFinderOpen] = useState(false);
   const [fitProfile, setFitProfile] = useState<FitProfile | null>(() => loadSavedFitProfile());
   const canUseFitFinder = supportsFitFinder(product);
@@ -91,26 +98,22 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
 
   const handleAdd = async () => {
     if (!canPurchase) return;
-    await addToCart(product, selectedColor, selectedSize, quantity);
-    setAddedNotice(true);
-    setTimeout(() => setAddedNotice(false), 2500);
+    // Treść komunikatu powstaje w chwili dodania — późniejsza zmiana rozmiaru jej nie zmienia.
+    const added = { ...variant, quantity };
+    await addToCart(product, added.color, added.size, added.quantity);
+    showNotice(`Dodano ${added.quantity}x "${product.title}" (${added.color}, ${added.size}) do koszyka!`);
   };
 
   const handleBuyNow = async () => {
     if (!canPurchase) return;
-    await addToCart(product, selectedColor, selectedSize, quantity);
+    await addToCart(product, variant.color, variant.size, quantity);
     navigate('/checkout');
   };
 
   return (
     <div className="w-full min-w-0 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
       {/* Toast Notice */}
-      {addedNotice && (
-        <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-50 bg-purple-600 text-white px-6 py-3 rounded-2xl shadow-2xl font-black text-xs flex items-center space-x-2 anim-wiggle">
-          <Check className="w-5 h-5 text-yellow-300" />
-          <span>Dodano {quantity}x "{product.title}" ({selectedColor}, {selectedSize}) do koszyka!</span>
-        </div>
-      )}
+      <NoticeToast message={notice} />
 
       {/* Breadcrumbs (Allegro style) */}
       <nav className="flex items-center space-x-2 text-xs text-slate-500 font-medium">

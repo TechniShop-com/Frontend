@@ -35,9 +35,21 @@ export const Navbar: React.FC<NavbarProps> = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpenState] = useState(false);
+  // Naraz otwarte może być co najwyżej jedno menu; otwarcie wyszukiwarki zamyka menu.
+  const [openMenu, setOpenMenu] = useState<'none' | 'products' | 'user'>('none');
+  const isDropdownOpen = openMenu === 'products';
+  const isUserMenuOpen = openMenu === 'user';
+  // Menu „Produkty” otwarte najechaniem nie zamyka się od razu po kliknięciu przycisku.
+  const productsOpenedByHoverRef = useRef(false);
+  const setIsDropdownOpen = (open: boolean) =>
+    setOpenMenu((menu) => (open ? 'products' : menu === 'products' ? 'none' : menu));
+  const setIsUserMenuOpen = (open: boolean) =>
+    setOpenMenu((menu) => (open ? 'user' : menu === 'user' ? 'none' : menu));
+  const setIsSearchOpen = (update: boolean | ((open: boolean) => boolean)) => {
+    setIsSearchOpenState(update);
+    setOpenMenu('none');
+  };
   const [hasPanelAccess, setHasPanelAccess] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -76,6 +88,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
       clearTimeout(dropdownTimeoutRef.current);
       dropdownTimeoutRef.current = null;
     }
+    productsOpenedByHoverRef.current = openMenu !== 'products';
     setIsDropdownOpen(true);
   };
 
@@ -186,7 +199,13 @@ export const Navbar: React.FC<NavbarProps> = () => {
             onMouseLeave={handleDropdownClose}
           >
             <button
-              onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+              onClick={() => {
+                if (isDropdownOpen && productsOpenedByHoverRef.current) {
+                  productsOpenedByHoverRef.current = false;
+                  return;
+                }
+                setIsDropdownOpen(!isDropdownOpen);
+              }}
               onMouseEnter={handleDropdownOpen}
               className={`flex items-center space-x-1.5 py-1.5 px-3 rounded-xl text-sm font-extrabold transition-all duration-200 cursor-pointer ${
                 isDropdownOpen

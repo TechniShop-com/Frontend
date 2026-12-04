@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { useLayer } from '../hooks/useLayer';
 import { cartLineKey } from '../lib/cartLines';
 import { PromoCodeBox } from './PromoCodeBox';
 import { UnavailableCartNotice } from './UnavailableCartNotice';
@@ -35,17 +36,20 @@ export const CartDrawer: React.FC = () => {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
+  // Blokada przewijania strony + informacja, czy szuflada leży na wierzchu
+  const isTopLayer = useLayer(isCartDrawerOpen);
+
   // Close on Escape key (only when no layer above already handled it)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || !isTopLayer()) return;
       if (e.key === 'Escape' && isCartDrawerOpen) {
         closeCartDrawer();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCartDrawerOpen, closeCartDrawer]);
+  }, [isCartDrawerOpen, closeCartDrawer, isTopLayer]);
 
   // Focus management: focus close button on open, trap Tab, restore focus on close
   useEffect(() => {
@@ -54,7 +58,7 @@ export const CartDrawer: React.FC = () => {
     closeButtonRef.current?.focus();
 
     const handleTab = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !panelRef.current) return;
+      if (event.key !== 'Tab' || !panelRef.current || !isTopLayer()) return;
       const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
       )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
@@ -75,17 +79,7 @@ export const CartDrawer: React.FC = () => {
       document.removeEventListener('keydown', handleTab);
       previouslyFocused?.focus();
     };
-  }, [isCartDrawerOpen]);
-
-  // Lock body scroll when drawer is open
-  useEffect(() => {
-    if (!isCartDrawerOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [isCartDrawerOpen]);
+  }, [isCartDrawerOpen, isTopLayer]);
 
   if (!isCartDrawerOpen) return null;
 

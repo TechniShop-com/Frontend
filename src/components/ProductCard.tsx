@@ -7,6 +7,7 @@ import { useWishlist } from '../context/WishlistContext';
 import { FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 import { FitProfile, supportsFitFinder } from './FitFinderModal';
 import { getColorHex } from '../utils/color';
+import { normalizeVariant } from '../lib/variant';
 import type { ReviewSummary } from '../hooks/useReviewSummaries';
 
 interface ProductCardProps {
@@ -32,8 +33,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, fitProfile, r
 
   const handleAdd = async (size?: string) => {
     if (!inStock) return;
-    const chosenSize = size ?? recommendedSize ?? product.sizes[0] ?? 'M';
-    await addToCart(product, product.colors[0] || 'Domyślny', chosenSize);
+    const variant = normalizeVariant(product, { size: size ?? recommendedSize ?? undefined });
+    await addToCart(product, variant.color, variant.size);
     onNotice?.(size ? `Dodano "${product.title}" (${size}) do koszyka!` : `Dodano "${product.title}" do koszyka!`);
   };
 
