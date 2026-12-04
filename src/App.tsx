@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { CartProvider } from './context/CartContext';
 import { AuthProvider } from './context/AuthContext';
+import { WishlistProvider } from './context/WishlistContext';
 import { Navbar } from './components/Navbar';
 import { CartDrawer } from './components/CartDrawer';
 import { Logo } from './components/Logo';
@@ -16,6 +17,7 @@ const AuthPage = lazy(() => import('./pages/AuthPage').then(m => ({ default: m.A
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const OrdersPage = lazy(() => import('./pages/OrdersPage').then(m => ({ default: m.OrdersPage })));
 const AdminPage = lazy(() => import('./pages/AdminPage').then(m => ({ default: m.AdminPage })));
+const WishlistPage = lazy(() => import('./pages/WishlistPage').then(m => ({ default: m.WishlistPage })));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
 
 // Automatyczne przewijanie na samą górę przy każdej zmianie podstrony
@@ -55,6 +57,8 @@ const AppLayout: React.FC = () => {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/account" element={<SettingsPage />} />
               <Route path="/orders" element={<OrdersPage />} />
+              <Route path="/ulubione" element={<WishlistPage />} />
+              <Route path="/wishlist" element={<WishlistPage />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/panel" element={<AdminPage />} />
               <Route path="*" element={<NotFoundPage />} />
@@ -95,9 +99,11 @@ export const App: React.FC = () => {
   return (
     <AuthProvider>
       <CartProvider>
-        <Router>
-          <AppLayout />
-        </Router>
+        <WishlistProvider>
+          <Router>
+            <AppLayout />
+          </Router>
+        </WishlistProvider>
       </CartProvider>
     </AuthProvider>
   );

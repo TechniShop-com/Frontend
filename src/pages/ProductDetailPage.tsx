@@ -4,6 +4,9 @@ import { Product } from '../types';
 import { getProductById } from '../services/api';
 import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD } from '../config/shipping';
 import { useCart } from '../context/CartContext';
+import { useWishlist } from '../context/WishlistContext';
+import { useReviewSummaries } from '../hooks/useReviewSummaries';
+import { pluralPl } from '../utils/plural';
 import { ProductReviewsSection } from '../components/ProductReviewsSection';
 import { getProduct3DConfig } from '../config/model3dConfig';
 import {
@@ -25,6 +28,7 @@ import {
   UserCheck,
   Image as ImageIcon,
   Loader2,
+  Heart,
 } from 'lucide-react';
 
 const LazyProduct3DViewer = lazy(() => import('../components/Product3DViewer'));
@@ -54,6 +58,9 @@ export const ProductDetailPage: React.FC = () => {
 const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
   const navigate = useNavigate();
   const { addToCart } = useCart();
+  const { isWishlisted, toggleWishlist } = useWishlist();
+  const wishlisted = isWishlisted(product.id);
+  const rating = useReviewSummaries().get(product.id);
   const [selectedColor, setSelectedColor] = useState<string>(product.colors[0] || 'Domyślny');
   const [selectedSize, setSelectedSize] = useState<string>(() => {
     const saved = loadSavedFitProfile();
@@ -251,15 +258,21 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
                 className="flex items-center space-x-1 text-xs group cursor-pointer hover:opacity-85 transition-opacity"
                 title="Przejdź do opinii i recenzji"
               >
-                <div className="flex text-yellow-400">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <Star key={s} className="w-3.5 h-3.5 fill-current" />
-                  ))}
-                </div>
-                <span className="font-extrabold text-slate-800 ml-1">4.9</span>
-                <span className="text-purple-600 font-bold group-hover:underline">
-                  (Opinie kupujących)
-                </span>
+                {rating && rating.count > 0 ? (
+                  <>
+                    <div className="flex text-yellow-400" aria-hidden="true">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star key={s} className={`w-3.5 h-3.5 ${s <= Math.round(rating.average) ? 'fill-current' : 'text-slate-300'}`} />
+                      ))}
+                    </div>
+                    <span className="font-extrabold text-slate-800 ml-1">{rating.average.toFixed(1)}</span>
+                    <span className="text-purple-600 font-bold group-hover:underline">
+                      ({rating.count} {pluralPl(rating.count, 'opinia', 'opinie', 'opinii')})
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-purple-600 font-bold group-hover:underline">Napisz pierwszą opinię</span>
+                )}
               </button>
             </div>
 
@@ -283,7 +296,7 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
             </div>
             <p className="text-[11px] text-slate-500 font-medium flex items-center space-x-1">
               <Clock className="w-3.5 h-3.5 text-purple-600" />
-              <span>Darmowa dostawa od 40 zł • Zapłać za 30 dni z PayPo / BLIK</span>
+              <span>Darmowa dostawa od {FREE_SHIPPING_THRESHOLD} zł • Zapłać za 30 dni z PayPo / BLIK</span>
             </p>
           </div>
 
@@ -445,6 +458,20 @@ const ProductDetail: React.FC<{ product: Product }> = ({ product }) => {
                 <span>KUP TERAZ I PRZEJDŹ DO KASY</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product.id)}
+              aria-pressed={wishlisted}
+              className={`w-full py-3 px-6 rounded-xl font-bold text-sm border flex items-center justify-center space-x-2 transition-colors cursor-pointer ${
+                wishlisted
+                  ? 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-100'
+                  : 'text-slate-700 bg-white border-[#DDD8CD] hover:text-rose-600 hover:border-rose-200'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current text-rose-500' : ''}`} aria-hidden="true" />
+              <span>{wishlisted ? 'W ULUBIONYCH' : 'DODAJ DO ULUBIONYCH'}</span>
+            </button>
           </div>
 
           {/* Delivery & Payment Polish Trust Box (Allegro / Reserved style) */}
