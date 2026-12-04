@@ -19,6 +19,31 @@ import { DELIVERY_PRICES, FREE_SHIPPING_THRESHOLD, computeDeliveryCost, type Del
 
 type PaymentMethod = CheckoutPaymentMethod;
 
+/** Dane pokazywane po złożeniu zamówienia — zapamiętane w chwili wysłania, nie czytane z formularza. */
+interface OrderSummary {
+  name: string;
+  deliveryLabel: string;
+  paymentMethod: PaymentMethod;
+}
+
+/**
+ * Przebieg składania zamówienia:
+ *   editing ──submit──▶ submitting ──▶ ordered          (formularz zablokowany w trakcie)
+ *                             └──────▶ editing(error)
+ * `ordered` przechowuje wynik z serwera i migawkę danych z formularza.
+ */
+type CheckoutPhase =
+  | { phase: 'editing'; error: string | null }
+  | { phase: 'submitting' }
+  | { phase: 'ordered'; result: CreateOrderResult; summary: OrderSummary; cartError: string | null };
+
+const deliveryLabelFor = (method: DeliveryMethod, paczkomatCode: string, address: string) =>
+  method === 'paczkomat'
+    ? `Paczkomat InPost (${paczkomatCode})`
+    : method === 'kurier'
+    ? `Kurier na adres: ${address}`
+    : 'Odbiór osobisty w szkole Techni';
+
 export const CheckoutPage: React.FC = () => {
   const {
     cart,
@@ -41,13 +66,9 @@ export const CheckoutPage: React.FC = () => {
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('paczkomat');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('blik');
   const [blikCode, setBlikCode] = useState('');
-  const [isOrdered, setIsOrdered] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [orderError, setOrderError] = useState('');
-  const [cartError, setCartError] = useState('');
-  // Kwoty potwierdzone przez serwer (create_order)
-  const [orderResult, setOrderResult] = useState<CreateOrderResult | null>(null);
-  const [orderedCouponType, setOrderedCouponType] = useState<string | null>(null);
+  const [checkout, setCheckout] = useState<CheckoutPhase>({ phase: 'editing', error: null });
+  const isSubmitting = checkout.phase === 'submitting';
+  const orderError = checkout.phase === 'editing' ? checkout.error : null;
   const orderErrorRef = useRef<HTMLParagraphElement>(null);
 
   const isFreeShipping = subtotalPrice >= FREE_SHIPPING_THRESHOLD || isFreeShippingPromo;
@@ -61,7 +82,10 @@ export const CheckoutPage: React.FC = () => {
   }, [orderError]);
 
 
-  if (isOrdered) {
+  if (checkout.phase === 'ordered') {
+    const { result, summary, cartError } = checkout;
+    const setCartError = (message: string | null) =>
+      setCheckout((prev) => (prev.phase === 'ordered' ? { ...prev, cartError: message } : prev));
     return (
       <div className="max-w-xl mx-auto p-8 sm:p-12 text-center bg-white border border-[#E7E2D8] rounded-3xl space-y-5 my-12 shadow-sm text-slate-900 animate-in zoom-in-95 duration-200">
         <div className="w-20 h-20 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-200 shadow-xs">
@@ -69,47 +93,56 @@ export const CheckoutPage: React.FC = () => {
         </div>
         <h2 className="text-2xl font-black text-slate-900 tracking-tight">Zamówienie Złożone Pomyślnie!</h2>
         <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
-          Dziękujemy, <strong className="text-slate-900">{name}</strong>! Twoje zamówienie na kwotę{' '}
-          <strong className="text-purple-700 font-mono text-base">{(orderResult?.totalPrice ?? 0).toFixed(2)} zł</strong> zostało
+          Dziękujemy, <strong className="text-slate-900">{summary.name}</strong>! Twoje zamówienie na kwotę{' '}
+          <strong className="text-purple-700 font-mono text-base">{result.totalPrice.toFixed(2)} zł</strong> zostało
           zapisane w systemie TechniShop.
         </p>
 
         <div className="p-4 bg-[#FAF8F5] border border-[#E3DDD2] rounded-2xl text-left text-xs space-y-2 text-slate-700 font-medium">
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-3">
             <span>Metoda dostawy:</span>
-            <span className="font-bold">
-              {deliveryMethod === 'paczkomat'
-                ? `Paczkomat InPost (${paczkomatCode})`
-                : deliveryMethod === 'kurier'
-                ? `Kurier na adres: ${address}`
-                : 'Odbiór osobisty w szkole Techni'}
-            </span>
+            <span className="font-bold text-right">{summary.deliveryLabel}</span>
           </div>
           <div className="flex justify-between">
             <span>Płatność:</span>
-            <span className="font-bold uppercase text-purple-700">{paymentMethod}</span>
+            <span className="font-bold uppercase text-purple-700">{summary.paymentMethod}</span>
           </div>
-          {orderResult && (
-            <div className="flex justify-between">
-              <span>Dostawa:</span>
-              <span className="font-bold font-mono">{orderResult.deliveryCost.toFixed(2)} zł</span>
-            </div>
-          )}
-          {orderResult?.couponCode && (
+          <div className="flex justify-between">
+            <span>Dostawa:</span>
+            <span className="font-bold font-mono">{result.deliveryCost.toFixed(2)} zł</span>
+          </div>
+          {result.couponCode && (
             <div className="flex justify-between items-center bg-emerald-50/80 p-2 rounded-xl border border-emerald-200 text-emerald-900 font-bold">
               <span className="flex items-center gap-1.5">
-                <span>Kod rabatowy ({orderResult.couponCode}):</span>
+                <span>Kod rabatowy ({result.couponCode}):</span>
               </span>
               <span className="font-mono text-emerald-700">
-                {orderedCouponType === 'FREE_SHIPPING'
+                {result.discountAmount > 0
+                  ? `-${result.discountAmount.toFixed(2)} zł`
+                  : result.freeShipping
                   ? 'Darmowa dostawa'
-                  : `-${orderResult.discountAmount.toFixed(2)} zł`}
+                  : '0.00 zł'}
               </span>
             </div>
           )}
         </div>
 
-        {cartError && <div role="alert" className="text-sm text-red-700"><p>{cartError}</p><button type="button" className="font-bold underline mt-2" onClick={() => void refreshCart().then(() => setCartError('')).catch(() => setCartError('Nie udało się odświeżyć koszyka. Spróbuj ponownie.'))}>Spróbuj ponownie</button></div>}
+        {cartError && (
+          <div role="alert" className="text-sm text-red-700">
+            <p>{cartError}</p>
+            <button
+              type="button"
+              className="font-bold underline mt-2"
+              onClick={() =>
+                void refreshCart()
+                  .then(() => setCartError(null))
+                  .catch(() => setCartError('Nie udało się odświeżyć koszyka. Spróbuj ponownie.'))
+              }
+            >
+              Spróbuj ponownie
+            </button>
+          </div>
+        )}
         <button
           onClick={() => { window.location.href = '/'; }}
           className="px-8 py-3.5 text-xs font-black text-white bg-purple-600 hover:bg-purple-700 active:bg-purple-800 rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -124,6 +157,7 @@ export const CheckoutPage: React.FC = () => {
     return (
       <div className="max-w-xl mx-auto p-8 text-center bg-white border border-[#E7E2D8] rounded-3xl my-12 text-slate-900 shadow-xs">
         <UnavailableCartNotice />
+        {orderError && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{orderError}</p>}
         <p className="mt-4 text-sm font-bold text-slate-600">{unavailableCount ? 'Brak dostępnych produktów w koszyku.' : 'Twój koszyk jest pusty.'}</p>
         <a
           href="/products"
@@ -137,25 +171,32 @@ export const CheckoutPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
-    setIsSubmitting(true);
-    setOrderError('');
+    if (checkout.phase !== 'editing') return;
+    // Migawka danych z chwili wysłania: zmiany w formularzu w trakcie wysyłki są niemożliwe
+    // (fieldset jest zablokowany), a ekran potwierdzenia pokazuje to, co trafiło do serwera.
+    const summary: OrderSummary = {
+      name,
+      deliveryLabel: deliveryLabelFor(deliveryMethod, paczkomatCode, address),
+      paymentMethod,
+    };
+    const fail = (error: string) => setCheckout({ phase: 'editing', error });
+    setCheckout({ phase: 'submitting' });
     try {
       // Re-read the saved cart so the customer confirms the prices the server will
       // charge. Stock, variants, prices and the coupon are enforced by create_order.
       let fresh: Awaited<ReturnType<typeof refreshCart>>;
       try { fresh = await refreshCart(); }
       catch {
-        setOrderError('Nie udało się odświeżyć koszyka i sprawdzić dostępności produktów. Sprawdź połączenie oraz zalogowanie, a następnie spróbuj ponownie.');
+        fail('Nie udało się odświeżyć koszyka i sprawdzić dostępności produktów. Sprawdź połączenie oraz zalogowanie, a następnie spróbuj ponownie.');
         return;
       }
       if (fresh.unavailableIds.length) {
-        setOrderError('Część produktów jest niedostępna. Usuń je z koszyka, aby kontynuować.');
+        fail('Część produktów jest niedostępna. Usuń je z koszyka, aby kontynuować.');
         return;
       }
       const signature = (items: typeof cart) => items.map(item => [item.id, item.product.id, item.selectedColor, item.selectedSize, item.quantity, Number(item.product.price)].join('|')).sort().join('\n');
       if (!fresh.items.length || signature(fresh.items) !== signature(cart)) {
-        setOrderError('Koszyk lub ceny zmieniły się. Sprawdź aktualne podsumowanie przed złożeniem zamówienia.');
+        fail('Koszyk lub ceny zmieniły się. Sprawdź aktualne podsumowanie przed złożeniem zamówienia.');
         return;
       }
       // Stany magazynowe, warianty, ceny i kupon weryfikuje serwer (create_order) atomowo.
@@ -175,20 +216,20 @@ export const CheckoutPage: React.FC = () => {
         couponCode: appliedCoupon?.code ?? null,
         items: fresh.items,
       });
-      setOrderedCouponType(result.couponCode ? appliedCoupon?.type ?? null : null);
-      setOrderResult(result);
-      setIsOrdered(true);
+      setCheckout({ phase: 'ordered', result, summary, cartError: null });
+      // Kod został zużyty przez to zamówienie — tylko wtedy usuwamy go z koszyka.
+      if (result.couponCode) removeCoupon();
       // Serwer usunął z koszyka zamówione pozycje (dodane w międzyczasie zostają) — odświeżamy stan lokalny.
-      removeCoupon();
-      try { await refreshCart(); } catch { setCartError('Zamówienie zostało zapisane, ale nie udało się odświeżyć koszyka.'); }
+      try { await refreshCart(); } catch {
+        setCheckout((prev) => prev.phase === 'ordered'
+          ? { ...prev, cartError: 'Zamówienie zostało zapisane, ale nie udało się odświeżyć koszyka.' }
+          : prev);
+      }
     } catch (err) {
       console.error('Nie udało się zapisać zamówienia:', err);
-      setOrderError(err instanceof OrderError ? err.message : 'Nie udało się zapisać zamówienia. Sprawdź połączenie i spróbuj ponownie.');
-    } finally {
-      setIsSubmitting(false);
+      fail(err instanceof OrderError ? err.message : 'Nie udało się zapisać zamówienia. Sprawdź połączenie i spróbuj ponownie.');
     }
   };
-
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -199,7 +240,8 @@ export const CheckoutPage: React.FC = () => {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} aria-busy={isSubmitting}>
+        <fieldset disabled={isSubmitting} className="contents">
         <UnavailableCartNotice />
         {orderError && <p ref={orderErrorRef} role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{orderError}</p>}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -670,6 +712,7 @@ export const CheckoutPage: React.FC = () => {
             </div>
           </div>
         </div>
+        </fieldset>
       </form>
     </div>
   );

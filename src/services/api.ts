@@ -541,6 +541,8 @@ export interface ValidateCouponResult {
   reason?: string;
   message: string;
   coupon?: DiscountCoupon;
+  /** Minimalna kwota zamówienia (przy COUPON_MIN_ORDER_NOT_MET). */
+  minOrderValue?: number;
   discountAmount?: number;
   finalTotal?: number;
   isFreeShipping?: boolean;
@@ -570,6 +572,7 @@ export const validateCouponApi = async (
       return {
         valid: false,
         reason: data.reason,
+        minOrderValue: min,
         message: `Kod "${data.code ?? trimmed}" wymaga minimalnej kwoty zamówienia ${min.toFixed(2)} zł (brakuje Ci ${missing.toFixed(2)} zł).`,
       };
     }

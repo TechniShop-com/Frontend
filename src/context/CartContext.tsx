@@ -13,6 +13,15 @@ import {
 import { useAuth } from './AuthContext';
 import { cartLineKey, cartReducer, lineQuantity, type CartAction } from '../lib/cartLines';
 import { createKeyedQueue, type KeyedQueue } from '../lib/keyedQueue';
+import {
+  couponDiscountApplies,
+  couponOf,
+  couponReducer,
+  isCouponConfirmed,
+  shouldRevalidate,
+  type CouponEvent,
+  type CouponState,
+} from '../lib/couponState';
 import { supabase } from '../lib/supabase';
 
 interface ApplyCouponResponse {
@@ -61,18 +70,21 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  const [coupon, setCoupon] = useState<DiscountCoupon | null>(() => {
+  // Kupon z localStorage nie jest zaufany (stan `unverified`), dopóki serwer go nie
+  // potwierdzi po zalogowaniu — przejścia opisuje `couponReducer`.
+  const [couponState, setCouponState] = useState<CouponState>(() => {
     try {
       const saved = localStorage.getItem('technishop_coupon');
-      return saved ? JSON.parse(saved) : null;
+      const parsed = saved ? (JSON.parse(saved) as DiscountCoupon) : null;
+      return parsed && typeof parsed.code === 'string' && parsed.code
+        ? { status: 'unverified', coupon: parsed }
+        : { status: 'none' };
     } catch {
-      return null;
+      return { status: 'none' };
     }
   });
-
-  // Kupon z localStorage (np. z dawnych kodów zapisanych tylko w przeglądarce) nie jest
-  // zaufany, dopóki serwer go nie potwierdzi po zalogowaniu.
-  const [isCouponVerified, setIsCouponVerified] = useState(false);
+  const dispatchCoupon = useCallback((event: CouponEvent) => setCouponState((s) => couponReducer(s, event)), []);
+  const coupon = couponOf(couponState);
   const [unavailableIds, setUnavailableIds] = useState<number[]>([]);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
 
@@ -151,9 +163,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (wasAuthenticated.current) {
           applyCart({ type: 'clear' });
           lineIdsRef.current.clear();
-          setCoupon(null);
+          dispatchCoupon({ type: 'removed' });
         }
-        setIsCouponVerified(false);
         setUnavailableIds([]);
         return;
       }
@@ -206,35 +217,43 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
   }, [coupon]);
 
-  // Weryfikacja zapisanego kuponu na serwerze (RPC validate_coupon) po zalogowaniu.
-  // Kod niedostępny jest usuwany; niespełnione minimum zostawia kupon jako nieaktywny.
+  const handleValidation = useCallback(
+    (code: string, result: Awaited<ReturnType<typeof validateCouponApi>>) => {
+      // Odpowiedź dotycząca kodu, który w międzyczasie został zmieniony lub usunięty, jest ignorowana.
+      if (couponCodeRef.current?.toUpperCase() !== code.toUpperCase()) return;
+      if (result.valid && result.coupon) dispatchCoupon({ type: 'accepted', coupon: result.coupon });
+      else if (result.reason === 'COUPON_MIN_ORDER_NOT_MET')
+        dispatchCoupon({ type: 'belowMinimum', code, minOrderValue: result.minOrderValue ?? 0 });
+      else if (result.reason === 'COUPON_NOT_AVAILABLE' || result.reason === 'EMPTY_CODE')
+        dispatchCoupon({ type: 'rejected', code });
+      // Błędy przejściowe (sieć, limit prób, brak dostępu) zostawiają stan bez zmian.
+    },
+    [dispatchCoupon]
+  );
+
+  // Weryfikacja zapisanego kuponu na serwerze (RPC validate_coupon) po zalogowaniu
+  // oraz ponownie, gdy koszyk osiągnie minimum kodu czekającego na kwotę.
+  const subtotalForCoupon = useMemo(() => cartSubtotal(cart), [cart]);
+  const revalidateKey =
+    couponState.status === 'unverified'
+      ? `unverified:${couponState.coupon.code}`
+      : shouldRevalidate(couponState, subtotalForCoupon)
+      ? `minimum-reached:${coupon?.code}`
+      : null;
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !revalidateKey) return;
     const code = couponCodeRef.current;
     if (!code) return;
     let cancelled = false;
-    const subtotal = cartSubtotal(cartRef.current);
-    validateCouponApi(code, subtotal)
+    validateCouponApi(code, cartSubtotal(cartRef.current))
       .then((result) => {
-        if (cancelled) return;
-        if (couponCodeRef.current?.toUpperCase() !== code.toUpperCase()) return;
-        if (result.valid && result.coupon) {
-          const verified = result.coupon;
-          setCoupon((prev) => (JSON.stringify(verified) === JSON.stringify(prev) ? prev : verified));
-          setIsCouponVerified(true);
-        } else if (result.reason === 'COUPON_MIN_ORDER_NOT_MET') {
-          // Kod istnieje; brakuje tylko kwoty — zostaje jako nieaktywny do czasu spełnienia minimum.
-          setIsCouponVerified(true);
-        } else if (result.reason === 'COUPON_NOT_AVAILABLE' || result.reason === 'EMPTY_CODE') {
-          setCoupon(null);
-          setIsCouponVerified(false);
-        }
+        if (!cancelled) handleValidation(code, result);
       })
       .catch((err) => console.warn('Nie udało się zweryfikować kodu rabatowego:', err));
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, revalidateKey, handleValidation]);
 
   const addToCart = useCallback(
     async (product: Product, color: string, size: string, quantity: number = 1) => {
@@ -310,14 +329,13 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyCart({ type: 'clear' });
     lineIdsRef.current.clear();
     setUnavailableIds([]);
-    setCoupon(null);
-    setIsCouponVerified(false);
-  }, [applyCart]);
+    dispatchCoupon({ type: 'removed' });
+  }, [applyCart, dispatchCoupon]);
 
   // Obliczenia finansowe i rabatowe
-  const subtotalPrice = useMemo(() => cartSubtotal(cart), [cart]);
-  const isCouponApplicable =
-    !!coupon && isCouponVerified && (!coupon.minOrderValue || subtotalPrice >= coupon.minOrderValue);
+  const subtotalPrice = subtotalForCoupon;
+  const isCouponVerified = isCouponConfirmed(couponState);
+  const isCouponApplicable = couponDiscountApplies(couponState, subtotalPrice);
   const discountAmount = useMemo(
     () => (isCouponApplicable ? computeCouponDiscount(coupon, subtotalPrice) : 0),
     [coupon, isCouponApplicable, subtotalPrice]
@@ -329,8 +347,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (code: string): Promise<ApplyCouponResponse> => {
       const result = await validateCouponApi(code, subtotalPrice);
       if (result.valid && result.coupon) {
-        setCoupon(result.coupon);
-        setIsCouponVerified(true);
+        dispatchCoupon({ type: 'accepted', coupon: result.coupon });
         return {
           success: true,
           message: result.message,
@@ -343,13 +360,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
     },
-    [subtotalPrice]
+    [subtotalPrice, dispatchCoupon]
   );
 
-  const removeCoupon = useCallback(() => {
-    setCoupon(null);
-    setIsCouponVerified(false);
-  }, []);
+  const removeCoupon = useCallback(() => dispatchCoupon({ type: 'removed' }), [dispatchCoupon]);
 
   const value = useMemo<CartContextType>(
     () => ({
