@@ -504,13 +504,23 @@ export const createCouponApi = async (coupon: DiscountCoupon): Promise<DiscountC
   return getCouponsApi();
 };
 
-export const toggleCouponApi = async (code: string): Promise<DiscountCoupon[]> => {
+/**
+ * Ustawia kod jako aktywny / nieaktywny — tylko jeśli w bazie nadal jest stan przeciwny.
+ * Wcześniejsze „przełącz” (odczyt, potem zapis odwrotności) przy dwóch osobach w panelu
+ * mogło ponownie włączyć kod, który ktoś właśnie wyłączył, i zgłosić „Kod wyłączony.”.
+ */
+export const setCouponActiveApi = async (code: string, active: boolean): Promise<DiscountCoupon[]> => {
   const normalized = normalizeCouponCode(code);
-  const { data, error } = await supabase.from('discount_coupons').select('id, active').eq('code', normalized).maybeSingle();
+  const { data, error } = await supabase
+    .from('discount_coupons')
+    .update({ active })
+    .eq('code', normalized)
+    .eq('active', !active)
+    .select('id');
   if (error) throw error;
-  if (!data) throw new Error(`Kod rabatowy "${normalized}" nie istnieje.`);
-  const { error: updateError } = await supabase.from('discount_coupons').update({ active: !data.active }).eq('id', data.id);
-  if (updateError) throw updateError;
+  if (!data || data.length === 0) {
+    throw new Error(`Kod "${normalized}" został w międzyczasie zmieniony lub usunięty. Odśwież dane.`);
+  }
   return getCouponsApi();
 };
 
