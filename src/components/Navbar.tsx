@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useWishlist } from '../context/WishlistContext';
 import {
   ShoppingBag,
   Search,
@@ -30,6 +31,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = () => {
   const { cart, openCartDrawer } = useCart();
   const { user, logout } = useAuth();
+  const { count: wishlistCount } = useWishlist();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -142,25 +144,25 @@ export const Navbar: React.FC<NavbarProps> = () => {
           : 'bg-[#EFECE4] border-[#E2DDD3]'
       }`}
     >
-      <div className="relative w-full px-4 sm:px-8 lg:px-12 py-3 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="relative w-full px-4 sm:px-8 lg:px-12 py-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
         {/* Brand Logo */}
-        <Link to="/" className="shrink-0 [&_svg]:h-6 [&_svg]:w-6 [&_span]:text-sm sm:[&_svg]:h-9 sm:[&_svg]:w-9 sm:[&_span]:text-xl">
+        <Link to="/" className="justify-self-start shrink-0 [&_svg]:h-6 [&_svg]:w-6 [&_span]:text-sm sm:[&_svg]:h-9 sm:[&_svg]:w-9 sm:[&_span]:text-xl">
           <Logo size="md" />
         </Link>
 
 
         {/* Center Navigation Links & Produkty Dropdown */}
-        <div className="hidden lg:flex absolute left-1/2 -translate-x-1/2 items-center space-x-6 text-sm font-extrabold whitespace-nowrap">
+        <div className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-extrabold whitespace-nowrap">
           {/* Techni Schools - Lewa strona grupy */}
           <Link
             to="/products?brand=techni-schools"
-            className={`transition-all duration-200 hover:scale-105 flex items-center space-x-1.5 ${
+            className={`transition-all duration-200 hover:scale-105 flex items-center gap-1.5 ${
               searchParams.get('brand') === 'techni-schools'
                 ? 'text-purple-700 font-black'
                 : 'text-slate-700 hover:text-purple-600'
             }`}
           >
-            <GraduationCap className="w-4 h-4 text-purple-600" />
+            <GraduationCap className="hidden xl:block w-4 h-4 text-purple-600" />
             <span>Techni Schools</span>
           </Link>
 
@@ -408,25 +410,25 @@ export const Navbar: React.FC<NavbarProps> = () => {
           {/* Techni Zdalni - Prawa strona grupy */}
           <Link
             to="/products?brand=techni-zdalni"
-            className={`transition-all duration-200 hover:scale-105 flex items-center space-x-1.5 ${
+            className={`transition-all duration-200 hover:scale-105 flex items-center gap-1.5 ${
               searchParams.get('brand') === 'techni-zdalni'
                 ? 'text-indigo-600 font-black'
                 : 'text-slate-700 hover:text-indigo-600'
             }`}
           >
-            <Laptop className="w-4 h-4 text-indigo-600" />
+            <Laptop className="hidden xl:block w-4 h-4 text-indigo-600" />
             <span>Techni Zdalni</span>
           </Link>
         </div>
 
         {/* Right Search Input, Cart Trigger & User Auth Avatar */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3">
+        <div className="justify-self-end flex items-center space-x-1.5 min-[375px]:space-x-2.5 sm:space-x-3">
           {/* Wide search trigger on other pages */}
           {location.pathname !== '/' && (
             <button
               type="button"
               onClick={() => setIsSearchOpen(true)}
-              className="relative hidden xl:flex items-center justify-between w-64 pl-9 pr-2.5 py-2 text-xs bg-[#E4DFD5] hover:bg-white text-slate-500 hover:text-slate-800 font-medium rounded-full border border-[#DDD8CD] hover:border-purple-400 focus:outline-none shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer group text-left"
+              className="relative hidden 2xl:flex items-center justify-between w-64 pl-9 pr-2.5 py-2 text-xs bg-[#E4DFD5] hover:bg-white text-slate-500 hover:text-slate-800 font-medium rounded-full border border-[#DDD8CD] hover:border-purple-400 focus:outline-none shadow-2xs hover:shadow-xs transition-all duration-200 cursor-pointer group text-left"
             >
               <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 group-hover:text-purple-600 transition-colors pointer-events-none" />
               <span className="truncate">Szukaj produktów...</span>
@@ -440,18 +442,38 @@ export const Navbar: React.FC<NavbarProps> = () => {
           <button
             type="button"
             onClick={() => setIsSearchOpen(true)}
-            className={`flex ${location.pathname === '/' ? '' : 'xl:hidden'} shrink-0 items-center justify-center w-9 h-9 rounded-full bg-[#E4DFD5] hover:bg-[#DDD8CD] text-slate-700 hover:text-purple-600 border border-[#DDD8CD] shadow-xs transition-all duration-200 cursor-pointer`}
+            className={`flex ${location.pathname === '/' ? '' : '2xl:hidden'} shrink-0 items-center justify-center w-8 h-8 min-[375px]:w-9 min-[375px]:h-9 rounded-full bg-[#E4DFD5] hover:bg-[#DDD8CD] text-slate-700 hover:text-purple-600 border border-[#DDD8CD] shadow-xs transition-all duration-200 cursor-pointer`}
             aria-label="Szukaj produktów"
             title="Szukaj produktów"
           >
             <Search className="w-3.5 h-3.5" />
           </button>
 
+          {/* Wishlist Link */}
+          <Link
+            to="/ulubione"
+            className={`relative flex shrink-0 items-center justify-center w-8 h-8 min-[375px]:w-9 min-[375px]:h-9 rounded-full border shadow-xs transition-all duration-200 group active:scale-95 ${
+              location.pathname === '/ulubione' || location.pathname === '/wishlist'
+                ? 'bg-rose-50 border-rose-200 text-rose-600'
+                : 'bg-[#E4DFD5] hover:bg-[#DDD8CD] border-[#DDD8CD] hover:border-rose-200 text-slate-700 hover:text-rose-500'
+            }`}
+            title="Ulubione"
+            aria-label={wishlistCount > 0 ? `Ulubione (${wishlistCount})` : 'Ulubione'}
+          >
+            <Heart className={`w-3.5 h-3.5 group-hover:scale-105 transition-all ${wishlistCount > 0 ? 'fill-current text-rose-500' : ''}`} />
+            {wishlistCount > 0 && (
+              <span aria-hidden="true" className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white font-extrabold text-[10px] rounded-full flex items-center justify-center shadow-xs ring-2 ring-[#EFECE4]">
+                {wishlistCount > 99 ? '99+' : wishlistCount}
+              </span>
+            )}
+          </Link>
+
           {/* Cart Button */}
           <button
             onClick={openCartDrawer}
-            className="relative flex shrink-0 items-center justify-center w-9 h-9 rounded-full bg-[#E4DFD5] hover:bg-[#DDD8CD] text-slate-700 hover:text-purple-600 border border-[#DDD8CD] hover:border-purple-300 shadow-xs hover:shadow transition-all duration-200 group active:scale-95 cursor-pointer"
+            className="relative flex shrink-0 items-center justify-center w-8 h-8 min-[375px]:w-9 min-[375px]:h-9 rounded-full bg-[#E4DFD5] hover:bg-[#DDD8CD] text-slate-700 hover:text-purple-600 border border-[#DDD8CD] hover:border-purple-300 shadow-xs hover:shadow transition-all duration-200 group active:scale-95 cursor-pointer"
             title="Otwórz koszyk"
+            aria-label={totalCount > 0 ? `Otwórz koszyk (${totalCount})` : 'Otwórz koszyk'}
           >
             <ShoppingBag className="w-3.5 h-3.5 text-slate-700 group-hover:text-purple-600 group-hover:scale-105 transition-all" />
             {totalCount > 0 && (
@@ -465,11 +487,11 @@ export const Navbar: React.FC<NavbarProps> = () => {
           {!user ? (
             <Link
               to="/login"
-              className="flex shrink-0 items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full font-bold text-xs text-white bg-purple-600 hover:bg-purple-700 active:bg-purple-800 shadow-xs transition-colors cursor-pointer"
+              className="flex shrink-0 items-center gap-1.5 px-2.5 min-[375px]:px-3.5 sm:px-4 py-2 rounded-full font-bold text-xs text-white bg-purple-600 hover:bg-purple-700 active:bg-purple-800 shadow-xs transition-colors cursor-pointer"
               aria-label="Zaloguj się"
             >
               <User className="w-3.5 h-3.5 text-purple-200" />
-              <span className="hidden min-[375px]:inline">Zaloguj się</span>
+              <span className="hidden min-[375px]:inline lg:hidden xl:inline">Zaloguj się</span>
             </Link>
           ) : (
             <div className="relative" ref={userMenuRef}>
